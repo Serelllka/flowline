@@ -334,41 +334,34 @@ func (s *Store) SaveRun(run model.Run) error {
 }
 
 func (s *Store) saveRun(run model.Run) error {
-	if !model.ValidID(run.ID) || !model.ValidID(run.PipelineID) || run.PipelineID != run.Snapshot.ID || run.CreatedAt == "" {
-		return errors.New("invalid run identity")
+	if run.FormatVersion != 0 {
+		return invalid("v2 runs require CreateRun or PersistTransition")
 	}
-	if err := model.ValidateDraft(run.Snapshot); err != nil {
-		return fmt.Errorf("invalid run snapshot: %w", err)
-	}
-	switch run.Status {
-	case "waiting", "running", "success", "error", "cancelled", "interrupted":
-	default:
-		return errors.New("invalid run status")
+	if err := validateRun(run); err != nil {
+		return err
 	}
 
-	snapshot, err := json.Marshal(run.Snapshot)
+	rows, err := s.query("SELECT payload, snapshot, git_context, executor_config FROM runs WHERE id = ?", run.ID)
 	if err != nil {
 		return err
 	}
-	gitContext, err := json.Marshal(run.Context)
-	if err != nil {
+	if len(rows) == 0 {
+		return s.insertRun(run, "")
+	}
+
+	var old model.Run
+	if err := json.Unmarshal([]byte(rows[0][0]), &old); err != nil {
 		return err
 	}
-	payload, err := json.Marshal(run)
-	if err != nil {
-		return err
+	if old.FormatVersion != 0 || !sameRunConfiguration(old, run) {
+		return ErrImmutable
 	}
-	executorConfig, err := json.Marshal(run.ExecutorConfigs)
+	payload, err := runPayload(run, rows[0][1], rows[0][2], rows[0][3])
 	if err != nil {
 		return err
 	}
 
-	return s.exec(`INSERT INTO runs(id, pipeline_id, pipeline_name, created_at, status, snapshot, git_context, payload, executor_config)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET pipeline_id=excluded.pipeline_id, pipeline_name=excluded.pipeline_name,
-		created_at=excluded.created_at, status=excluded.status, snapshot=excluded.snapshot,
-		git_context=excluded.git_context, payload=excluded.payload, executor_config=excluded.executor_config`,
-		run.ID, run.PipelineID, run.PipelineName, run.CreatedAt, run.Status, string(snapshot), string(gitContext), string(payload), string(executorConfig))
+	return s.exec("UPDATE runs SET status=?, payload=? WHERE id=?", run.Status, payload, run.ID)
 }
 
 func (s *Store) Runs() ([]model.Run, error) {
@@ -434,7 +427,7 @@ func (s *Store) RecoverRuns() (err error) {
 		}
 	}()
 
-	rows, err := s.query("SELECT payload FROM runs WHERE status IN ('waiting', 'running')")
+	rows, err := s.query("SELECT payload FROM runs WHERE status IN ('waiting', 'running', 'pausing')")
 	if err != nil {
 		return err
 	}
@@ -459,7 +452,21 @@ func (s *Store) RecoverRuns() (err error) {
 				node.Error = "Предыдущий запуск был прерван"
 			}
 		}
-		if err = s.saveRun(run); err != nil {
+		if run.FormatVersion == 2 {
+			previous, checkpointErr := s.checkpoint(run.ID, run.CheckpointID)
+			if checkpointErr != nil {
+				return checkpointErr
+			}
+
+			expected := run.Revision
+			run.Revision++
+			run.CheckpointID = model.NewID()
+			checkpoint := checkpointForRecovery(run, previous)
+			err = s.persistTransition(run, checkpoint, expected, nil)
+		} else {
+			err = s.saveRun(run)
+		}
+		if err != nil {
 			return err
 		}
 	}

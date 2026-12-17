@@ -49,7 +49,7 @@ func Load(path string) (Config, error) {
 		return Config{}, errors.New("settings.json превышает 1 MiB")
 	}
 
-	config := Default()
+	var config Config
 	decoded := &config
 	decoder := json.NewDecoder(bytes.NewReader(contents))
 	decoder.DisallowUnknownFields()
@@ -64,6 +64,20 @@ func Load(path string) (Config, error) {
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return Config{}, errors.New("settings.json должен содержать один JSON-объект")
+	}
+
+	// Decode explicit profiles into a fresh slice. Unmarshalling over defaults
+	// would silently reuse missing fields (for example a CLI command) by index.
+	if config.Executors == nil {
+		var fields struct {
+			Executors json.RawMessage `json:"executors"`
+		}
+		if err := json.Unmarshal(contents, &fields); err != nil {
+			return Config{}, err
+		}
+		if fields.Executors == nil {
+			config.Executors = model.DefaultExecutorConfigs()
+		}
 	}
 
 	if err := Validate(config); err != nil {

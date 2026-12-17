@@ -9,54 +9,19 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"flowline/internal/cli/process"
+	"flowline/internal/model"
+	"flowline/internal/repository/worktreefile"
 )
 
-// safeWorktreePath follows existing symlinks before accepting a file path. Git
-// metadata and common credential files are not available to API file tools.
+// safeWorktreePath retains the existing API policy while sharing it with artifacts.
 func safeWorktreePath(root, relative string) (string, error) {
-	if relative == "" || filepath.IsAbs(relative) || strings.ContainsRune(relative, '\x00') {
-		return "", errors.New("нужен относительный путь внутри рабочего дерева")
-	}
-	clean := filepath.Clean(relative)
-	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", errors.New("путь выходит за рабочее дерево")
-	}
-	for _, part := range strings.Split(clean, string(filepath.Separator)) {
-		lower := strings.ToLower(part)
-		if lower == ".git" || lower == ".ssh" || lower == ".aws" || strings.HasPrefix(lower, ".env") || lower == "credentials" || lower == "id_rsa" || strings.HasSuffix(lower, ".pem") {
-			return "", errors.New("служебные файлы Git и файлы секретов недоступны")
-		}
-	}
-
-	base, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	target := filepath.Join(base, clean)
-	ancestor := base
-	for _, component := range strings.Split(clean, string(filepath.Separator)) {
-		ancestor = filepath.Join(ancestor, component)
-		info, err := os.Lstat(ancestor)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return "", errors.New("API-инструмент не следует символическим ссылкам")
-		}
-		if !info.IsDir() && !info.Mode().IsRegular() {
-			return "", errors.New("доступны только обычные файлы и каталоги")
-		}
-	}
-
-	return target, nil
+	return worktreefile.Path(root, relative)
 }
 
 func executeAPITool(ctx context.Context, cwd string, call apiToolCall, log func(string)) (string, error) {
@@ -171,6 +136,10 @@ func executeAPITool(ctx context.Context, cwd string, call apiToolCall, log func(
 			}
 		}
 		argv := []string{"/usr/bin/sandbox-exec", "-p", profile, "/usr/bin/env", "-i", "PATH=" + os.Getenv("PATH"), "TMPDIR=" + temporary, "GOCACHE=" + filepath.Join(temporary, "go-cache"), "PYTHONDONTWRITEBYTECODE=1"}
+		// The markers distinguish a test returning nonzero from sandbox/launch
+		// failure. They are created inside the owned temporary sandbox directory.
+		wrapper := "directory=$1; shift; command -v \"$1\" >/dev/null 2>&1 || exit 127; printf started > \"$directory/started\"; \"$@\"; code=$?; printf '%s' \"$code\" > \"$directory/completed\"; exit \"$code\""
+		argv = append(argv, "/bin/sh", "-c", wrapper, "flowline-check", temporary)
 		argv = append(argv, args.Argv...)
 		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
@@ -184,6 +153,23 @@ func executeAPITool(ctx context.Context, cwd string, call apiToolCall, log func(
 		}
 		if log != nil {
 			log(fmt.Sprintf("Код завершения проверки: %d\n", code))
+		}
+		if err != nil {
+			_, startErr := os.Stat(filepath.Join(temporary, "started"))
+			completion, readErr := os.ReadFile(filepath.Join(temporary, "completed"))
+			completionCode, parseErr := strconv.Atoi(string(completion))
+			result := model.CheckResult{Started: startErr == nil, Completed: readErr == nil && parseErr == nil && completionCode == code, ExitCode: code, FailureKind: "launch", Diagnostics: process.Redact(out)}
+			switch {
+			case errors.Is(checkCtx.Err(), context.DeadlineExceeded):
+				result.FailureKind = "timeout"
+			case checkCtx.Err() != nil:
+				result.FailureKind = "cancelled"
+			case errors.Is(err, process.ErrOutputLimit):
+				result.FailureKind = "output_limit"
+			case result.Started && result.Completed && code > 0:
+				result.FailureKind = "test_failure"
+			}
+			err = &checkFailure{result: result, err: err}
 		}
 
 		return fmt.Sprintf("exit_code=%d\n%s", code, out), err

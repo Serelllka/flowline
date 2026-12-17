@@ -29,6 +29,7 @@ test('execution types preserve legacy AI nodes and reject unknown types', () => 
     assert.equal(graph.executionType({type}), 'ai');
   }
   assert.equal(graph.executionType({type:'cmd'}), 'cmd');
+  assert.equal(graph.executionType({type:'text'}), 'text');
   assert.equal(graph.executionType({type:'typo'}), '');
 });
 test('CMD defaults include stable stream sources independently of renamed labels', () => {
@@ -39,6 +40,18 @@ test('CMD defaults include stable stream sources independently of renamed labels
   assert.equal(outputs[0].source, 'stdout');
   assert.equal(new Set(outputs.map(output => output.id)).size, 3);
   assert.deepEqual(graph.defaultOutputs('ai', () => 'ai_out'), [{id:'ai_out',name:'result'}]);
+});
+test('Text exposes one independently named output with a stable source ID', () => {
+  const outputs = graph.defaultOutputs('text',() => 'text-output');
+  assert.deepEqual(outputs,[{id:'text-output',name:'text'}]);
+  const source = {id:'source',type:'text',name:'Instructions',outputs};
+  const target = {id:'ai',type:'ai',promptSource:{nodeId:'source',outputId:'text-output'}};
+  const pipeline = {nodes:[source,target],edges:[{from:'source',to:'ai'}]};
+  outputs[0].name = 'instructions';
+  const available = graph.availableSources(pipeline,target);
+  assert.deepEqual(available,[{nodeId:'source',outputId:'text-output',name:'instructions',nodeName:'Instructions'}]);
+  assert(graph.availableTokens(pipeline,target).includes('source.instructions'));
+  assert.equal(target.promptSource.outputId,available[0].outputId);
 });
 test('JSON input accepts objects and reports invalid text and non-objects', () => {
   for (const text of ['{}', '{"value":"{{branch}}","nested":["\\\"\\n$(touch nope)"]}']) {
@@ -55,4 +68,32 @@ test('JSON reference insertion quotes values but preserves existing string quote
   assert.equal(JSON.parse(result).value, '{{node.stdout}}');
   const inside = '{"value":"prefix \\"quoted\\" "}';
   assert.equal(graph.jsonReference(inside, inside.length-2, 'branch'), '{{branch}}');
+});
+
+test('condition JSON requires a boolean or exact reference, never truthy strings', () => {
+  for (const value of ['{"result":true}','{"result":false}','{{check.result}}','"{{check.result}}"','{"result":"{{check.flag}}"}']) {
+    assert.equal(graph.conditionInputError(value),'',value);
+  }
+  for (const value of ['{}','{"result":"true"}','{"result":"false"}','{"result":1}','{"result":null}','true','[]','{"result":"prefix {{check.result}}"}','{']) {
+    assert.notEqual(graph.conditionInputError(value),'',value);
+  }
+  assert.equal(graph.executionType({type:'condition'}),'condition');
+  let id = 0;
+  assert.deepEqual(graph.defaultOutputs('condition',() => String(++id)),[{id:'1',name:'yes'},{id:'2',name:'no'}]);
+});
+
+test('repeat edges do not become dependencies or available data inputs', () => {
+  const nodes = [{id:'work',outputs:[{id:'result',name:'result'}]},{id:'check',outputs:[{id:'yes',name:'yes'},{id:'no',name:'no'}]},{id:'after',outputs:[]}];
+  const edges = [{from:'work',to:'check'},{from:'check',to:'work',branch:'no',loop:true},{from:'check',to:'after',branch:'yes'},{from:'check',to:'after',branch:'no'}];
+  assert.equal(graph.hasCycle(nodes,edges),false);
+  assert.deepEqual(graph.availableSources({nodes,edges},nodes[0]),[]);
+  assert.equal(graph.availableSources({nodes,edges},nodes[2]).length,2);
+});
+
+test('condition references accept token whitespace but reject double-quoted property references', () => {
+  for (const value of ['{{ source.result }}','"{{ source.result }}"','{"result":"{{ source.result }}"}']) {
+    assert.equal(graph.conditionInputError(value),'',value);
+  }
+  assert.notEqual(graph.conditionInputError(JSON.stringify({result:'"{{source.result}}"'})),'');
+  assert.equal(graph.conditionReference('"{{ source.result }}"'),'source.result');
 });

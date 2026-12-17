@@ -1,8 +1,11 @@
 'use strict';
 (function(root) {
-  const kinds = ['codex','claude','openai-compatible'];
+  const kinds = ['codex','claude','chatgpt','openai-compatible'];
   function payload(configs) {
     return configs.map(config => {
+      if (config.kind === 'chatgpt') {
+        return {id:String(config.id || '').trim(),name:String(config.name || '').trim(),kind:config.kind};
+      }
       const isAPI = config.kind === 'openai-compatible';
       return {
         id:String(config.id || '').trim(),name:String(config.name || '').trim(),kind:config.kind,
@@ -26,7 +29,7 @@
           const url = new URL(config.baseUrl);
           if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error();
         } catch { errors.push(`${label}: нужен HTTP(S) Base URL без логина, пароля и параметров.`); }
-      } else if (!config.command) errors.push(`${label}: укажите имя команды или путь к исполняемому файлу.`);
+      } else if (config.kind !== 'chatgpt' && !config.command) errors.push(`${label}: укажите имя команды или путь к исполняемому файлу.`);
     }
     return errors;
   }

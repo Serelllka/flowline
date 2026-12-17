@@ -22,6 +22,13 @@ func (e *Executor) Execute(ctx context.Context, node model.Node, cwd, prompt str
 	if e.config.Model != "" {
 		argv = append(argv, "--model", e.config.Model)
 	}
+	if err := process.RecordPreparedRequest(ctx, model.PreparedRequest{
+		Kind: "claude", Sequence: 1, Model: e.config.Model, Command: argv,
+		Stdin: prompt, OutputSchema: json.RawMessage(schema),
+	}); err != nil {
+		return nil, -1, err
+	}
+
 	text, code, err := process.RunProcess(ctx, argv, cwd, prompt, log)
 	if err != nil {
 		return nil, code, fmt.Errorf("Claude Code: %w", err)

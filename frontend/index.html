@@ -13,15 +13,14 @@
     <nav class="main-nav" aria-label="Основная навигация">
       <button class="nav-item active" data-view="editor"><span data-icon="workflow"></span>Пайплайны<span class="nav-count" id="pipeline-count">0</span></button>
       <button class="nav-item" data-view="history"><span data-icon="history"></span>История запусков</button>
+      <button class="nav-item" data-view="templates" title="Шаблоны" aria-label="Шаблоны"><span data-icon="layers"></span>Шаблоны</button>
+      <button class="nav-item" data-view="project"><span data-icon="folder"></span>Контекст и артефакты</button>
+      <button class="nav-item" id="executor-settings" aria-label="Настроить исполнителей" title="Исполнители"><span data-icon="terminal"></span>Исполнители</button>
     </nav>
     <div class="nav-label pipelines-label">МОИ ПАЙПЛАЙНЫ<button class="icon-button" id="new-pipeline" aria-label="Создать пайплайн" title="Создать пайплайн"><span data-icon="plus"></span></button></div>
     <div id="pipeline-list"></div>
   </aside>
   <main class="main">
-    <header class="topbar">
-      <div class="breadcrumb"><span data-icon="layers"></span><span>Пайплайны</span><span class="slash">/</span><strong id="breadcrumb-name">Новый пайплайн</strong></div>
-      <button class="button secondary" id="executor-settings" aria-label="Настроить исполнителей" title="Исполнители"><span data-icon="terminal"></span>Исполнители</button>
-    </header>
     <section class="contextbar" aria-label="Контекст запуска">
       <div class="context-field repository-field"><span data-icon="folder"></span><div><label id="repository-label" for="repo-select">Репозиторий</label><select id="repo-select"></select><button type="button" class="repository-empty" id="empty-repository" hidden>Добавьте репозиторий</button></div></div>
       <span class="context-divider"></span>
@@ -32,8 +31,7 @@
     </section>
     <div id="context-message" class="context-message" role="status" hidden></div>
     <div id="app-error" class="app-error" role="alert" hidden></div>
-    <div class="snapshot-banner" id="snapshot-banner" hidden><span id="snapshot-label"></span><button class="button secondary" id="return-editor">Вернуться в редактор</button></div>
-    <div class="page-heading"><div><div class="title-row"><h1 id="pipeline-title">Новый пайплайн</h1><button id="rename-pipeline" class="icon-button" aria-label="Переименовать пайплайн" title="Переименовать"><span data-icon="edit"></span></button></div><p id="pipeline-description" hidden></p></div><div class="heading-actions"><span id="save-state" class="save-state">Не сохранён</span><button id="save-button" class="button secondary"><span data-icon="save"></span>Сохранить</button><button id="run-button" class="button primary"><span data-icon="play"></span>Запустить</button></div></div>
+    <div class="page-heading"><div><div class="title-row"><h1 id="pipeline-title">Новый пайплайн</h1><button id="rename-pipeline" class="icon-button" aria-label="Переименовать пайплайн" title="Переименовать"><span data-icon="edit"></span></button></div><p id="pipeline-description" hidden></p></div><div class="heading-actions"><span id="save-state" class="save-state">Не сохранён</span><button class="button secondary" id="return-editor" hidden>Вернуться в редактор</button><button id="save-button" class="button secondary"><span data-icon="save"></span>Сохранить</button><button id="run-button" class="button primary"><span data-icon="play"></span>Запустить</button></div></div>
     <div class="viewbar"><div class="tabs" role="tablist" aria-label="Раздел пайплайна"><button class="tab active" id="editor-tab" role="tab" aria-selected="true" data-view="editor"><span data-icon="workflow"></span>Редактор</button><button class="tab" id="history-tab" role="tab" aria-selected="false" data-view="history"><span data-icon="history"></span>Запуски<span id="run-count" class="tab-count">0</span></button></div><div class="graph-stats"><span id="node-count">0 блоков</span><span class="tiny-divider"></span><span id="edge-count">0 связей</span></div></div>
     <section class="editor" id="editor-view" aria-label="Редактор графа">
       <div class="canvas-toolbar"><button class="button add-block" id="add-block"><span data-icon="plus"></span>Добавить блок</button><span class="canvas-hint" id="canvas-hint" role="status" hidden></span></div>
@@ -46,12 +44,21 @@
       <section class="run-drawer" id="run-drawer" aria-label="Результат запуска" hidden></section>
     </section>
     <section class="history-view" id="history-view" hidden></section>
+    <section class="project-view" id="project-view" aria-label="Контекст и артефакты проекта" hidden></section>
+    <section class="templates-view" id="templates-view" aria-label="Шаблоны блоков" hidden></section>
   </main>
   <div class="overlay" id="modal-overlay" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"></section></div>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <script src="icons.js"></script>
   <script src="graph.js"></script>
   <script src="executor-config.js"></script>
+  <script src="chatgpt.js"></script>
+  <script src="templates.js"></script>
+  <script src="development.js"></script>
+  <script src="loops.js"></script>
+  <script src="project-library.js"></script>
+  <script src="node-artifacts.js"></script>
+  <script src="run-continuation.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

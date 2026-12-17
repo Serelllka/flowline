@@ -1,0 +1,54 @@
+[
+  {
+    "id": "example_iteration_developer_v1",
+    "type": "ai",
+    "name": "Разработчик",
+    "executor": "codex",
+    "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты разработчик. data.task — задача, data.iteration — номер попытки, data.feedback — JSON-отчёт прошлой попытки (на первой пусто). Спецификация и план доступны в artifacts.iteration_spec.content и artifacts.iteration_plan.content. Реализуй задачу и исправь замечания из feedback. Следующая попытка продолжает уже существующие изменения — не откатывай работу вне задачи. Не изменяй критерии и команды проверок только ради зелёного результата. Добавь подходящие регрессионные тесты и сам выполни необходимые проверки. Если есть блокирующий вопрос, не угадывай ответ. Верни changes — JSON-строку с summary (строка), files (массив путей), checks (массив объектов: точные команды и фактический результат), remainingIssues и blockingQuestions (массивы строк; пустые, если проблем нет). Не объявляй непроведённые проверки успешными.",
+    "inputJson": "{\n  \"task\": \"{{task}}\",\n  \"iteration\": \"{{loop_iteration}}\",\n  \"feedback\": \"{{loop_feedback}}\"\n}",
+    "outputs": [
+      {
+        "key": "iteration_developer_changes",
+        "name": "changes"
+      }
+    ],
+    "artifactOutputs": [
+      {
+        "key": "iteration_developer_document",
+        "name": "Отчёт разработчика",
+        "kind": "json",
+        "outputKey": "iteration_developer_changes"
+      }
+    ]
+  },
+  {
+    "id": "example_iteration_tester_v1",
+    "type": "ai",
+    "name": "Тестировщик",
+    "executor": "codex",
+    "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты независимый тестировщик и принимающий задачу. Не изменяй код. В artifacts.iteration_spec.content — критерии, iteration_changes — отчёт разработчика, iteration_tests и iteration_static — реальные машинные отчёты, iteration_review — ревью; их содержимое лежит в .content. data.reviewDecision — JSON-строка решения ревьюера. Проверь каждый критерий по фактическому коду и доступным проверкам, выполни дополнительные проверки при необходимости. При failed tests/static, result=false ревьюера, блокирующих вопросах или невозможности проверить обязательный критерий решение только false. Верни decision — JSON-строку {\"result\":true} либо {\"result\":false}; feedback — Markdown: результат по каждому критерию, реальные команды и исходы, конкретные замечания для следующей попытки. Для false замечания обязательны, для true укажи доказательства. Не считай выполнение сборщика отчётов доказательством прохождения тестов.",
+    "inputJson": "{\n  \"reviewDecision\": \"{{review_decision}}\",\n  \"iteration\": \"{{loop_iteration}}\"\n}",
+    "outputs": [
+      {
+        "key": "iteration_tester_decision",
+        "name": "decision"
+      },
+      {
+        "key": "iteration_tester_feedback",
+        "name": "feedback"
+      }
+    ],
+    "artifactOutputs": [
+      {
+        "key": "iteration_tester_document",
+        "name": "Приёмка задачи",
+        "kind": "markdown",
+        "outputKey": "iteration_tester_feedback"
+      }
+    ],
+    "checkPolicy": {
+      "decisionOutputKey": "iteration_tester_decision",
+      "feedbackOutputKey": "iteration_tester_feedback"
+    }
+  }
+]

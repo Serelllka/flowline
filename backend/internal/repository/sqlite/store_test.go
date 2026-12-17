@@ -205,7 +205,7 @@ func TestStoreMigrationsAndWAL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "flowline.sqlite")
 	s := openTestStore(t, path)
 	rows, err := s.query("SELECT name FROM schema_migrations ORDER BY name")
-	if err != nil || len(rows) != 3 {
+	if err != nil || len(rows) != 6 {
 		t.Fatalf("migrations=%v err=%v", rows, err)
 	}
 	mode, err := s.query("PRAGMA journal_mode")
@@ -217,7 +217,7 @@ func TestStoreMigrationsAndWAL(t *testing.T) {
 	}
 	s = openTestStore(t, path)
 	rows, err = s.query("SELECT name FROM schema_migrations ORDER BY name")
-	if err != nil || len(rows) != 3 {
+	if err != nil || len(rows) != 6 {
 		t.Fatalf("migrations reran: %v %v", rows, err)
 	}
 }

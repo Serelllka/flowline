@@ -44,6 +44,10 @@ func ValidateExecutorConfigs(configs []ExecutorConfig) error {
 			return errors.New("команда и модель содержат управляющие символы")
 		}
 		switch c.Kind {
+		case "chatgpt":
+			if c.Command != "" || c.Model != "" || c.BaseURL != "" || c.APIKeyEnv != "" {
+				return errors.New("ChatGPT использует подключённую подписку. Режим и модель выбираются в блоке")
+			}
 		case "codex", "claude":
 			if c.BaseURL != "" || c.APIKeyEnv != "" {
 				return errors.New("CLI использует собственную авторизацию; URL и переменная ключа относятся к API-исполнителю")

@@ -24,6 +24,8 @@ func TestLoadDefaultsAndEmptyExecutors(t *testing.T) {
 	}{
 		{"omitted", `{}`, model.DefaultExecutorConfigs()},
 		{"empty", `{"executors":[]}`, []model.ExecutorConfig{}},
+		{"explicit profiles do not inherit CLI commands", `{"executors":[{"id":"chat","name":"ChatGPT","kind":"chatgpt"}]}`,
+			[]model.ExecutorConfig{{ID: "chat", Name: "ChatGPT", Kind: "chatgpt"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.contents), 0600); err != nil {

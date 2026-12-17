@@ -1,6 +1,8 @@
 .flowline/
 .idea/
 .omx/
+.omx-state-locks/
+.omx-state-locks.identity.json
 bin/
 .DS_Store
 *.test

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -43,12 +44,30 @@ func (e *Executor) Info() model.ExecutorInfo {
 }
 
 func (e *Executor) Execute(ctx context.Context, node model.Node, cwd, prompt string, log func(string)) (map[string]string, int, error) {
+	return e.execute(ctx, node, cwd, prompt, nil, log)
+}
+
+func (e *Executor) ExecuteCheck(ctx context.Context, node model.Node, cwd, prompt string, loop model.LoopConfig, log func(string)) (map[string]string, int, error) {
+	if err := loop.Validate(); err != nil {
+		return nil, -1, err
+	}
+
+	verdictName, feedbackName := checkOutputNames(node, loop)
+	if node.ID != loop.EndNodeID || verdictName == "" || feedbackName == "" {
+		return nil, -1, errors.New("проверяющий блок не соответствует настройкам цикла")
+	}
+
+	return e.execute(ctx, node, cwd, prompt, &checkerPolicy{decision: verdictName, feedback: feedbackName, legacy: true}, log)
+}
+
+func (e *Executor) execute(ctx context.Context, node model.Node, cwd, prompt string, policy *checkerPolicy, log func(string)) (map[string]string, int, error) {
 	key := os.Getenv(e.config.APIKeyEnv)
 	if key == "" {
 		return nil, -1, fmt.Errorf("переменная %s не задана", e.config.APIKeyEnv)
 	}
 	process.RegisterSecret(key)
 	failedChecks := make(map[string]string)
+	var toolFailures []string
 
 	var outputNames []string
 	for _, output := range node.Outputs {
@@ -56,6 +75,9 @@ func (e *Executor) Execute(ctx context.Context, node model.Node, cwd, prompt str
 	}
 	names, _ := json.Marshal(outputNames)
 	system := "You are a development pipeline executor in an isolated Git worktree. Use the tools to inspect/edit code and run checks. Follow repository AGENTS.md when present. Never publish, push, change remote PRs, merge remote branches or create releases. Never read or disclose secrets. A tool failure is a real failure; never claim unexecuted checks passed. Your final response must be a JSON object with exactly these named output keys and string values: " + string(names) + ". Do not include markdown fences."
+	if policy != nil {
+		system += " You are the designated checker. A completed failing test may be reported as a negative decision with nonempty feedback; a failed tool launch, timeout or transport is an execution error."
+	}
 	messages := []apiMessage{{Role: "system", Content: system}, {Role: "user", Content: prompt}}
 	u, _ := url.Parse(e.config.BaseURL)
 	for round := 0; round < 30; round++ {
@@ -73,6 +95,11 @@ func (e *Executor) Execute(ctx context.Context, node model.Node, cwd, prompt str
 		}
 		if len(body) > 4<<20 {
 			return nil, -1, errors.New("контекст API превысил 4 MiB; разбейте задачу на блоки")
+		}
+		if err := process.RecordPreparedRequest(ctx, model.PreparedRequest{
+			Kind: "openai-compatible", Sequence: round + 1, Model: e.config.Model, Payload: body,
+		}); err != nil {
+			return nil, -1, err
 		}
 
 		request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.config.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
@@ -109,15 +136,34 @@ func (e *Executor) Execute(ctx context.Context, node model.Node, cwd, prompt str
 
 		choice := result.Choices[0]
 		if choice.FinishReason == "stop" && len(choice.Message.ToolCalls) == 0 {
-			if len(failedChecks) != 0 {
-				return nil, 1, errors.New("проверка завершилась ошибкой и не была успешно повторена: " + strings.Join(mapValues(failedChecks), "; "))
-			}
 			content, ok := choice.Message.Content.(string)
 			if !ok || strings.TrimSpace(content) == "" {
 				return nil, -1, errors.New("API вернул пустой результат")
 			}
 			outputs, err := model.ParseExecutorOutputs(node, content)
 			if err != nil {
+				return nil, -1, err
+			}
+			if len(toolFailures) != 0 {
+				return nil, 1, errors.New("ошибка выполнения инструмента: " + strings.Join(toolFailures, "; "))
+			}
+			negative := false
+			if policy != nil {
+				negative, err = policy.negative(outputs)
+				if err != nil {
+					return nil, 1, err
+				}
+			}
+
+			if len(failedChecks) != 0 {
+				failures := strings.Join(mapValues(failedChecks), "; ")
+				if policy == nil || !negative {
+					return nil, 1, errors.New("проверка завершилась ошибкой и не была успешно повторена: " + failures)
+				}
+
+				outputs[policy.feedback] += "\n\nНезавершённые проверки Flowline: " + failures
+			}
+			if err := ctx.Err(); err != nil {
 				return nil, -1, err
 			}
 			if log != nil {
@@ -144,7 +190,13 @@ func (e *Executor) Execute(ctx context.Context, node model.Node, cwd, prompt str
 			if call.Function.Name == "run_check" {
 				identity := checkIdentity(call.Function.Arguments)
 				if toolErr != nil {
-					failedChecks[identity] = process.Redact(toolErr.Error())
+					failure := process.Redact(identity + ": " + toolErr.Error() + "\n" + output)
+					var check *checkFailure
+					if errors.As(toolErr, &check) && check.result.Started && check.result.Completed && check.result.FailureKind == "test_failure" {
+						failedChecks[identity] = failure
+					} else {
+						toolFailures = append(toolFailures, failure)
+					}
 				} else {
 					delete(failedChecks, identity)
 				}
@@ -168,7 +220,22 @@ func mapValues(values map[string]string) []string {
 	for _, value := range values {
 		result = append(result, value)
 	}
+	sort.Strings(result)
+
 	return result
+}
+
+func checkOutputNames(node model.Node, loop model.LoopConfig) (verdict, feedback string) {
+	for _, output := range node.Outputs {
+		if output.ID == loop.VerdictOutputID {
+			verdict = output.Name
+		}
+		if output.ID == loop.FeedbackOutputID {
+			feedback = output.Name
+		}
+	}
+
+	return verdict, feedback
 }
 
 func redactOutputs(values map[string]string) map[string]string {

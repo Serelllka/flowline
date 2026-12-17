@@ -135,7 +135,7 @@ func TestHTTPServesBundledFrontend(t *testing.T) {
 	engine, store, _, _ := httpFixture(t)
 	assets := filepath.Join("..", "..", "..", "..", "frontend")
 	handler := NewServer(store, engine, nil, assets)
-	for _, asset := range []string{"/", "/styles.css", "/icons.js", "/graph.js", "/executor-config.js", "/app.js"} {
+	for _, asset := range []string{"/", "/styles.css", "/icons.js", "/graph.js", "/executor-config.js", "/chatgpt.js", "/templates.js", "/development.js", "/loops.js", "/project-library.js", "/node-artifacts.js", "/run-continuation.js", "/app.js"} {
 		response := requestAPI(t, handler, "GET", asset, nil)
 		if response.Code != http.StatusOK || response.Body.Len() == 0 {
 			t.Fatalf("bundled asset %s unavailable: %d %s", asset, response.Code, response.Body.String())

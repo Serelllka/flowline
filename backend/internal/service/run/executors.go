@@ -1,6 +1,7 @@
 package run
 
 import (
+	"fmt"
 	"os"
 	"sort"
 
@@ -25,7 +26,7 @@ func (e *Engine) ExecutorInfos() []model.ExecutorInfo {
 	return infos
 }
 
-func BuildExecutors(configs []model.ExecutorConfig) ([]model.Executor, error) {
+func (e *Engine) buildExecutors(configs []model.ExecutorConfig) ([]model.Executor, error) {
 	if err := model.ValidateExecutorConfigs(configs); err != nil {
 		return nil, err
 	}
@@ -36,15 +37,15 @@ func BuildExecutors(configs []model.ExecutorConfig) ([]model.Executor, error) {
 		}
 		var executor model.Executor
 		var err error
-		if config.Kind == "openai-compatible" {
+		switch config.Kind {
+		case "openai-compatible":
 			executor, err = chatcompletion.New(config)
-		} else {
-			switch config.Kind {
-			case "codex":
-				executor, err = codex.New(config)
-			case "claude":
-				executor, err = claude.New(config)
-			}
+		case "codex":
+			executor, err = codex.New(config)
+		case "claude":
+			executor, err = claude.New(config)
+		case "chatgpt":
+			executor = e.chatGPT.Executor(config)
 		}
 		if err != nil {
 			return nil, err
@@ -64,7 +65,7 @@ func (e *Engine) InitializeExecutors(configs []model.ExecutorConfig) error {
 }
 
 func (e *Engine) configureExecutors(configs []model.ExecutorConfig, persist bool) error {
-	executors, err := BuildExecutors(configs)
+	executors, err := e.buildExecutors(configs)
 	if err != nil {
 		return err
 	}
@@ -80,6 +81,31 @@ func (e *Engine) configureExecutors(configs []model.ExecutorConfig, persist bool
 		e.executors[executor.Info().ID] = executor
 	}
 	e.configs = append([]model.ExecutorConfig{}, configs...)
+	return nil
+}
+
+func validateExecutor(node model.Node, executor model.Executor) error {
+	if executor == nil {
+		return fmt.Errorf("%s: исполнитель %q недоступен", node.Name, node.Executor)
+	}
+
+	info := executor.Info()
+	if err := node.ValidateExecutorKind(info.Kind); err != nil {
+		return fmt.Errorf("%s: %w", node.Name, err)
+	}
+
+	if !info.Available {
+		if info.Kind == "chatgpt" {
+			return fmt.Errorf("%s: %s", node.Name, info.Detail)
+		}
+
+		return fmt.Errorf("%s: исполнитель %q недоступен", node.Name, node.Executor)
+	}
+
+	if node.ChatGPTMode == "agent" && !info.AgentAvailable {
+		return fmt.Errorf("%s: для режима «Агент» установите Codex CLI", node.Name)
+	}
+
 	return nil
 }
 

@@ -16,7 +16,14 @@ var tokenPattern = regexp.MustCompile(`\{\{([^{}]*?)\}\}`)
 
 // ValidateGraph checks structure and references without invoking an executor.
 func ValidateGraph(p model.Pipeline) []string {
-	problems := []string{}
+	problems := validateArtifactLinks(p)
+	if _, err := ConditionLoops(p); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if _, err := LoopBody(p); err != nil {
+		problems = append(problems, err.Error())
+	}
+
 	if len(p.Nodes) == 0 {
 		problems = append(problems, "Добавьте хотя бы один блок")
 	}
@@ -30,6 +37,12 @@ func ValidateGraph(p model.Pipeline) []string {
 			problems = append(problems, fmt.Sprintf("Повторяющийся ID блока %q", n.ID))
 		}
 		nodes[n.ID] = n
+		if err := n.ValidateChatGPT(); err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %s", n.Name, err))
+		}
+		if err := n.ValidateCondition(); err != nil {
+			problems = append(problems, err.Error())
+		}
 
 		if strings.TrimSpace(n.Name) == "" {
 			problems = append(problems, fmt.Sprintf("У блока %q отсутствует название", n.ID))
@@ -43,8 +56,11 @@ func ValidateGraph(p model.Pipeline) []string {
 		if n.ExecutionType() == "ai" && strings.TrimSpace(n.Executor) == "" {
 			problems = append(problems, fmt.Sprintf("У блока %q не выбран исполнитель", n.ID))
 		}
-		if n.ExecutionType() == "ai" && strings.TrimSpace(n.Prompt) == "" {
+		if n.ExecutionType() == "ai" && n.PromptSource == nil && strings.TrimSpace(n.Prompt) == "" {
 			problems = append(problems, fmt.Sprintf("У блока %q пустой промпт", n.ID))
+		}
+		if n.ExecutionType() == "text" && len(n.Outputs) != 1 {
+			problems = append(problems, fmt.Sprintf("Text-блок %q должен содержать один выход", n.ID))
 		}
 		if math.IsNaN(n.X) || math.IsInf(n.X, 0) || math.IsNaN(n.Y) || math.IsInf(n.Y, 0) {
 			problems = append(problems, fmt.Sprintf("Некорректные координаты блока %q", n.ID))
@@ -85,7 +101,18 @@ func ValidateGraph(p model.Pipeline) []string {
 			problems = append(problems, fmt.Sprintf("Повторяющаяся связь %q → %q", e.From, e.To))
 			continue
 		}
+
+		if nodes[e.To].ExecutionType() == "text" {
+			problems = append(problems, fmt.Sprintf("Text-блок %q не принимает входящие связи", e.To))
+		}
+
 		seenEdges[e] = true
+		if err := model.ValidateBranchEdge(nodes[e.From].ExecutionType(), e); err != nil {
+			problems = append(problems, err.Error())
+		}
+		if e.Loop {
+			continue
+		}
 		indegree[e.To]++
 		outgoing[e.From] = append(outgoing[e.From], e.To)
 	}
@@ -113,6 +140,12 @@ func ValidateGraph(p model.Pipeline) []string {
 	}
 
 	for _, n := range p.Nodes {
+		if n.PromptSource != nil {
+			if _, err := promptOutput(p, n); err != nil {
+				problems = append(problems, err.Error())
+			}
+		}
+
 		refs, ambiguous, refErrors := inputReferences(p, n)
 		problems = append(problems, refErrors...)
 		tokens, err := nodeTokens(n)
@@ -143,7 +176,7 @@ func inputReferences(p model.Pipeline, n model.Node) (map[string]model.Source, m
 	problems := []string{}
 	predecessors := map[string]model.Node{}
 	for _, e := range p.Edges {
-		if e.To != n.ID {
+		if e.To != n.ID || e.Loop {
 			continue
 		}
 		for _, source := range p.Nodes {
@@ -243,10 +276,18 @@ func ResolveInputs(p model.Pipeline, n model.Node, gitContext model.GitContext, 
 	inputs := map[string]string{
 		"context": string(contextJSON), "repository": gitContext.Repository.Path,
 		"branch": gitContext.Branch, "commit": gitContext.SHA, "pull_request": string(prJSON),
+		"loop_iteration": "1", "loop_feedback": "",
 	}
 	nodes := map[string]model.Node{}
 	for _, node := range p.Nodes {
 		nodes[node.ID] = node
+	}
+
+	activeSources := map[string]bool{}
+	for _, edge := range p.Edges {
+		if edge.To == n.ID && ActiveEdge(edge, runs) {
+			activeSources[edge.From] = true
+		}
 	}
 
 	for token, source := range refs {
@@ -254,6 +295,9 @@ func ResolveInputs(p model.Pipeline, n model.Node, gitContext model.GitContext, 
 			continue
 		}
 		previous := runs[source.NodeID]
+		if previous != nil && ((previous.Status == "skipped" && previous.SkipReason == "branch") || (previous.Status == "success" && !activeSources[source.NodeID])) {
+			continue
+		}
 		if previous == nil || previous.Status != "success" {
 			return nil, fmt.Errorf("блок %q ещё не завершён успешно", source.NodeID)
 		}
@@ -268,7 +312,7 @@ func ResolveInputs(p model.Pipeline, n model.Node, gitContext model.GitContext, 
 		inputs[token] = value
 	}
 
-	if n.ExecutionType() == "ai" {
+	if n.ExecutionType() == "ai" && n.PromptSource == nil {
 		if _, err := RenderPrompt(n.Prompt, inputs); err != nil {
 			return nil, err
 		}
@@ -311,6 +355,9 @@ func RenameOutput(p *model.Pipeline, nodeID, outputID, newName string) error {
 	for i, n := range candidate.Nodes {
 		if n.ID != nodeID {
 			continue
+		}
+		if n.ExecutionType() == "condition" {
+			return errors.New("выходы условия yes и no нельзя переименовать")
 		}
 		for _, output := range n.Outputs {
 			if output.ID != outputID && output.Name == newName {
@@ -385,10 +432,17 @@ func RenameOutput(p *model.Pipeline, nodeID, outputID, newName string) error {
 
 			return updated, renameErr
 		}
-		if n.ExecutionType() == "ai" {
+		if n.ExecutionType() == "ai" && n.PromptSource == nil {
 			candidate.Nodes[i].Prompt, _ = rewriteText(n.Prompt)
 		}
-		if n.InputJSON != nil {
+		if n.ExecutionType() == "condition" && n.InputJSON != nil {
+			updated, err := rewriteText(*n.InputJSON)
+			if err != nil {
+				return err
+			}
+			candidate.Nodes[i].InputJSON = &updated
+		}
+		if n.UsesJSONInput() && n.InputJSON != nil {
 			changed := false
 			data, err := transformInputJSON(n.InputJSON, func(value string) (string, error) {
 				updated, err := rewriteText(value)

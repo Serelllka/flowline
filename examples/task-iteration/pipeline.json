@@ -1,0 +1,693 @@
+{
+  "id": "example_task_iteration_v1",
+  "name": "Итерация задачи · полный цикл",
+  "description": "Заполните «01 · Задача». Анализ → план → разработка → параллельные проверки → OK/доработка (до 3 попыток) → документы и итог. Команды проверок настроены для Flowline.",
+  "nodes": [
+    {
+      "id": "iteration_task",
+      "type": "text",
+      "name": "01 · Задача",
+      "x": 40,
+      "y": 220,
+      "outputs": [
+        {
+          "id": "iteration_task_task",
+          "name": "task"
+        }
+      ],
+      "inputs": {},
+      "text": ""
+    },
+    {
+      "id": "iteration_task_check",
+      "type": "cmd",
+      "name": "02 · Проверка задачи",
+      "x": 360,
+      "y": 220,
+      "outputs": [
+        {
+          "id": "iteration_task_check_task",
+          "name": "task",
+          "source": "stdout"
+        }
+      ],
+      "inputs": {
+        "task": {
+          "nodeId": "iteration_task",
+          "outputId": "iteration_task_task"
+        }
+      },
+      "command": "node -e 'const fs = require('\"'\"'node:fs'\"'\"');\nconst input = JSON.parse(fs.readFileSync(0, '\"'\"'utf8'\"'\"'));\nconst task = input.data?.task;\nif (typeof task !== '\"'\"'string'\"'\"' || !task.trim()) {\n  console.error('\"'\"'Заполните текстовый блок «01 · Задача»: что изменить и как проверить результат.'\"'\"');\n  process.exit(2);\n}\nprocess.stdout.write(task.trim());'",
+      "inputJson": "{\n  \"task\": \"{{task}}\"\n}",
+      "artifactOutputs": [
+        {
+          "id": "iteration_task_check_document",
+          "name": "Задача итерации",
+          "kind": "markdown",
+          "outputId": "iteration_task_check_task"
+        }
+      ]
+    },
+    {
+      "id": "iteration_inventory",
+      "type": "cmd",
+      "name": "03 · Обзор репозитория",
+      "x": 680,
+      "y": -80,
+      "outputs": [
+        {
+          "id": "iteration_inventory_inventory",
+          "name": "inventory",
+          "source": "stdout"
+        }
+      ],
+      "inputs": {},
+      "command": "node -e 'const fs = require('\"'\"'node:fs'\"'\"');\nconst {execFileSync} = require('\"'\"'node:child_process'\"'\"');\nconst input = JSON.parse(fs.readFileSync(0, '\"'\"'utf8'\"'\"'));\nconst git = (...args) => execFileSync('\"'\"'git'\"'\"', args, {encoding:'\"'\"'utf8'\"'\"',maxBuffer:8*1024*1024}).trim();\nconst files = git('\"'\"'ls-files'\"'\"').split('\"'\"'\\n'\"'\"').filter(Boolean);\nconst report = {baseCommit:input.context.sha,branch:input.context.branch,\n  trackedFileCount:files.length,files:files.slice(0,300),filesTruncated:files.length>300,\n  workingTreeStatus:git('\"'\"'status'\"'\"','\"'\"'--short'\"'\"'),\n  checks:{tests:'\"'\"'make test'\"'\"',static:'\"'\"'make check && git diff --check <baseCommit> HEAD -- && git diff --check'\"'\"'}};\nprocess.stdout.write(JSON.stringify(report,null,2));'",
+      "inputJson": "{}",
+      "artifactOutputs": [
+        {
+          "id": "iteration_inventory_document",
+          "name": "Обзор репозитория",
+          "kind": "json",
+          "outputId": "iteration_inventory_inventory"
+        }
+      ]
+    },
+    {
+      "id": "iteration_analyst",
+      "type": "ai",
+      "name": "04 · Критерии приёмки",
+      "x": 680,
+      "y": 480,
+      "outputs": [
+        {
+          "id": "iteration_analyst_specification",
+          "name": "specification"
+        }
+      ],
+      "inputs": {
+        "task": {
+          "nodeId": "iteration_task_check",
+          "outputId": "iteration_task_check_task"
+        }
+      },
+      "executor": "codex",
+      "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты аналитик. Конкретная задача находится в data.task. Уточни её по коду без изменения файлов. Верни поле specification: JSON-строку с task (оригинальная задача), goal, acceptanceCriteria (массив проверяемых критериев с id), nonGoals, risks, assumptions и blockingQuestions. Не расширяй задачу. Явно отличай факты от допущений; не выдумывай ответы на вопросы, без которых нельзя реализовать задачу. Все критерии должны быть проверяемы тестировщиком.",
+      "inputJson": "{\n  \"task\": \"{{task}}\"\n}",
+      "artifactOutputs": [
+        {
+          "id": "iteration_analyst_document",
+          "name": "Спецификация задачи",
+          "kind": "json",
+          "outputId": "iteration_analyst_specification"
+        }
+      ]
+    },
+    {
+      "id": "iteration_plan",
+      "type": "ai",
+      "name": "05 · План реализации",
+      "x": 1020,
+      "y": 220,
+      "outputs": [
+        {
+          "id": "iteration_plan_plan",
+          "name": "plan"
+        }
+      ],
+      "inputs": {},
+      "executor": "codex",
+      "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты планировщик. Прочитай JSON artifacts.iteration_spec.content и artifacts.iteration_repository.content. Изучи затрагиваемый код, ничего не меняй. Верни plan — Markdown-план: цель, затрагиваемые файлы, шаги реализации, проверки для каждого критерия, риски и нерешённые вопросы. Держи объём в рамках задачи. Базовые автоматические команды уже настроены в отчёте репозитория; специфические проверки предложи отдельно.",
+      "inputJson": "{}",
+      "artifactInputs": [
+        {
+          "name": "iteration_spec",
+          "nodeId": "iteration_analyst",
+          "declarationId": "iteration_analyst_document"
+        },
+        {
+          "name": "iteration_repository",
+          "nodeId": "iteration_inventory",
+          "declarationId": "iteration_inventory_document"
+        }
+      ],
+      "artifactOutputs": [
+        {
+          "id": "iteration_plan_document",
+          "name": "План реализации",
+          "kind": "markdown",
+          "outputId": "iteration_plan_plan"
+        }
+      ]
+    },
+    {
+      "id": "iteration_developer",
+      "type": "ai",
+      "name": "06 · Разработчик",
+      "x": 1360,
+      "y": 220,
+      "outputs": [
+        {
+          "id": "iteration_developer_changes",
+          "name": "changes"
+        }
+      ],
+      "inputs": {
+        "task": {
+          "nodeId": "iteration_task_check",
+          "outputId": "iteration_task_check_task"
+        }
+      },
+      "executor": "codex",
+      "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты разработчик. data.task — задача, data.iteration — номер попытки, data.feedback — JSON-отчёт прошлой попытки (на первой пусто). Спецификация и план доступны в artifacts.iteration_spec.content и artifacts.iteration_plan.content. Реализуй задачу и исправь замечания из feedback. Следующая попытка продолжает уже существующие изменения — не откатывай работу вне задачи. Не изменяй критерии и команды проверок только ради зелёного результата. Добавь подходящие регрессионные тесты и сам выполни необходимые проверки. Если есть блокирующий вопрос, не угадывай ответ. Верни changes — JSON-строку с summary (строка), files (массив путей), checks (массив объектов: точные команды и фактический результат), remainingIssues и blockingQuestions (массивы строк; пустые, если проблем нет). Не объявляй непроведённые проверки успешными.",
+      "inputJson": "{\n  \"task\": \"{{task}}\",\n  \"iteration\": \"{{loop_iteration}}\",\n  \"feedback\": \"{{loop_feedback}}\"\n}",
+      "artifactInputs": [
+        {
+          "name": "iteration_spec",
+          "nodeId": "iteration_analyst",
+          "declarationId": "iteration_analyst_document"
+        },
+        {
+          "name": "iteration_plan",
+          "nodeId": "iteration_plan",
+          "declarationId": "iteration_plan_document"
+        }
+      ],
+      "artifactOutputs": [
+        {
+          "id": "iteration_developer_document",
+          "name": "Отчёт разработчика",
+          "kind": "json",
+          "outputId": "iteration_developer_changes"
+        }
+      ],
+      "promptSource": {
+        "nodeId": "iteration_developer_prompt",
+        "outputId": "iteration_developer_prompt_prompt"
+      }
+    },
+    {
+      "id": "iteration_developer_prompt",
+      "type": "text",
+      "name": "Инструкции разработчика",
+      "x": 1360,
+      "y": 800,
+      "outputs": [
+        {
+          "id": "iteration_developer_prompt_prompt",
+          "name": "prompt"
+        }
+      ],
+      "inputs": {},
+      "text": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты разработчик. data.task — задача, data.iteration — номер попытки, data.feedback — JSON-отчёт прошлой попытки (на первой пусто). Спецификация и план доступны в artifacts.iteration_spec.content и artifacts.iteration_plan.content. Реализуй задачу и исправь замечания из feedback. Следующая попытка продолжает уже существующие изменения — не откатывай работу вне задачи. Не изменяй критерии и команды проверок только ради зелёного результата. Добавь подходящие регрессионные тесты и сам выполни необходимые проверки. Если есть блокирующий вопрос, не угадывай ответ. Верни changes — JSON-строку с summary (строка), files (массив путей), checks (массив объектов: точные команды и фактический результат), remainingIssues и blockingQuestions (массивы строк; пустые, если проблем нет). Не объявляй непроведённые проверки успешными."
+    },
+    {
+      "id": "iteration_review",
+      "type": "ai",
+      "name": "07 · Ревью кода",
+      "x": 1700,
+      "y": -80,
+      "outputs": [
+        {
+          "id": "iteration_review_decision",
+          "name": "decision"
+        },
+        {
+          "id": "iteration_review_feedback",
+          "name": "feedback"
+        }
+      ],
+      "inputs": {},
+      "executor": "codex",
+      "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты независимый ревьюер. Ничего не меняй в рабочем дереве. Проверь фактический diff относительно context.sha, спецификацию artifacts.iteration_spec.content и отчёт разработчика artifacts.iteration_changes.content. Ищи ошибки, регрессии, нарушение границ задачи и недоказанные утверждения. Верни decision — строку JSON {\"result\":true} только если нет блокирующих замечаний, иначе {\"result\":false}. feedback — Markdown с конкретными замечаниями, файлами и необходимыми исправлениями либо обоснованием отсутствия замечаний. Не подменяй ревью повторением отчёта разработчика.",
+      "inputJson": "{}",
+      "artifactInputs": [
+        {
+          "name": "iteration_spec",
+          "nodeId": "iteration_analyst",
+          "declarationId": "iteration_analyst_document"
+        },
+        {
+          "name": "iteration_changes",
+          "nodeId": "iteration_developer",
+          "declarationId": "iteration_developer_document"
+        }
+      ],
+      "checkPolicy": {
+        "decisionOutputId": "iteration_review_decision",
+        "feedbackOutputId": "iteration_review_feedback"
+      },
+      "artifactOutputs": [
+        {
+          "id": "iteration_review_document",
+          "name": "Ревью кода",
+          "kind": "markdown",
+          "outputId": "iteration_review_feedback"
+        }
+      ]
+    },
+    {
+      "id": "iteration_tests",
+      "type": "cmd",
+      "name": "08 · Отчёт тестов",
+      "x": 1700,
+      "y": 220,
+      "outputs": [
+        {
+          "id": "iteration_tests_tests",
+          "name": "tests",
+          "source": "stdout"
+        }
+      ],
+      "inputs": {},
+      "command": "node -e 'const fs = require('\"'\"'node:fs'\"'\"');\nconst {spawnSync} = require('\"'\"'node:child_process'\"'\"');\nconst input = JSON.parse(fs.readFileSync(0, '\"'\"'utf8'\"'\"'));\nconst command = \"make test\";\nconst started = Date.now();\nconst run = spawnSync('\"'\"'/bin/bash'\"'\"',['\"'\"'--noprofile'\"'\"','\"'\"'--norc'\"'\"','\"'\"'-e'\"'\"','\"'\"'-o'\"'\"','\"'\"'pipefail'\"'\"','\"'\"'-c'\"'\"',command],\n  {encoding:'\"'\"'utf8'\"'\"',timeout:600000,maxBuffer:16*1024*1024,stdio:['\"'\"'ignore'\"'\"','\"'\"'pipe'\"'\"','\"'\"'pipe'\"'\"']});\nif (run.error || run.signal || !Number.isInteger(run.status)) {\n  console.error('\"'\"'Не удалось завершить проверку:'\"'\"',run.error?.message || run.signal || '\"'\"'нет exitCode'\"'\"');\n  process.exit(2);\n}\nconst cap = 24000;\nconst report = {command,passed:run.status===0,exitCode:run.status,durationMs:Date.now()-started,\n  iteration:input.data.iteration,stdout:run.stdout.slice(-cap),stderr:run.stderr.slice(-cap),\n  stdoutTruncated:run.stdout.length>cap,stderrTruncated:run.stderr.length>cap};\nprocess.stdout.write(JSON.stringify(report,null,2));'",
+      "inputJson": "{\n  \"iteration\": \"{{loop_iteration}}\"\n}",
+      "artifactOutputs": [
+        {
+          "id": "iteration_tests_document",
+          "name": "Автоматические тесты",
+          "kind": "json",
+          "outputId": "iteration_tests_tests"
+        }
+      ]
+    },
+    {
+      "id": "iteration_static",
+      "type": "cmd",
+      "name": "09 · Отчёт статпроверок",
+      "x": 1700,
+      "y": 520,
+      "outputs": [
+        {
+          "id": "iteration_static_static_checks",
+          "name": "static_checks",
+          "source": "stdout"
+        }
+      ],
+      "inputs": {},
+      "command": "node -e 'const fs = require('\"'\"'node:fs'\"'\"');\nconst {spawnSync} = require('\"'\"'node:child_process'\"'\"');\nconst input = JSON.parse(fs.readFileSync(0, '\"'\"'utf8'\"'\"'));\nconst base = input.context?.sha;\nif (!/^[a-fA-F0-9]{40,64}$/.test(base || '\"'\"''\"'\"')) throw Error('\"'\"'Нет исходного commit SHA'\"'\"');\nconst command = '\"'\"'make check && git diff --check '\"'\"'+base+'\"'\"' HEAD -- && git diff --check'\"'\"';\nconst started = Date.now();\nconst run = spawnSync('\"'\"'/bin/bash'\"'\"',['\"'\"'--noprofile'\"'\"','\"'\"'--norc'\"'\"','\"'\"'-e'\"'\"','\"'\"'-o'\"'\"','\"'\"'pipefail'\"'\"','\"'\"'-c'\"'\"',command],\n  {encoding:'\"'\"'utf8'\"'\"',timeout:600000,maxBuffer:16*1024*1024,stdio:['\"'\"'ignore'\"'\"','\"'\"'pipe'\"'\"','\"'\"'pipe'\"'\"']});\nif (run.error || run.signal || !Number.isInteger(run.status)) {\n  console.error('\"'\"'Не удалось завершить проверку:'\"'\"',run.error?.message || run.signal || '\"'\"'нет exitCode'\"'\"');\n  process.exit(2);\n}\nconst cap = 24000;\nconst report = {command,passed:run.status===0,exitCode:run.status,durationMs:Date.now()-started,\n  iteration:input.data.iteration,stdout:run.stdout.slice(-cap),stderr:run.stderr.slice(-cap),\n  stdoutTruncated:run.stdout.length>cap,stderrTruncated:run.stderr.length>cap};\nprocess.stdout.write(JSON.stringify(report,null,2));'",
+      "inputJson": "{\n  \"iteration\": \"{{loop_iteration}}\"\n}",
+      "artifactOutputs": [
+        {
+          "id": "iteration_static_document",
+          "name": "Статические проверки",
+          "kind": "json",
+          "outputId": "iteration_static_static_checks"
+        }
+      ]
+    },
+    {
+      "id": "iteration_tester",
+      "type": "ai",
+      "name": "10 · Приёмка задачи",
+      "x": 2040,
+      "y": 220,
+      "outputs": [
+        {
+          "id": "iteration_tester_decision",
+          "name": "decision"
+        },
+        {
+          "id": "iteration_tester_feedback",
+          "name": "feedback"
+        }
+      ],
+      "inputs": {
+        "review_decision": {
+          "nodeId": "iteration_review",
+          "outputId": "iteration_review_decision"
+        }
+      },
+      "executor": "codex",
+      "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты независимый тестировщик и принимающий задачу. Не изменяй код. В artifacts.iteration_spec.content — критерии, iteration_changes — отчёт разработчика, iteration_tests и iteration_static — реальные машинные отчёты, iteration_review — ревью; их содержимое лежит в .content. data.reviewDecision — JSON-строка решения ревьюера. Проверь каждый критерий по фактическому коду и доступным проверкам, выполни дополнительные проверки при необходимости. При failed tests/static, result=false ревьюера, блокирующих вопросах или невозможности проверить обязательный критерий решение только false. Верни decision — JSON-строку {\"result\":true} либо {\"result\":false}; feedback — Markdown: результат по каждому критерию, реальные команды и исходы, конкретные замечания для следующей попытки. Для false замечания обязательны, для true укажи доказательства. Не считай выполнение сборщика отчётов доказательством прохождения тестов.",
+      "inputJson": "{\n  \"reviewDecision\": \"{{review_decision}}\",\n  \"iteration\": \"{{loop_iteration}}\"\n}",
+      "artifactInputs": [
+        {
+          "name": "iteration_spec",
+          "nodeId": "iteration_analyst",
+          "declarationId": "iteration_analyst_document"
+        },
+        {
+          "name": "iteration_changes",
+          "nodeId": "iteration_developer",
+          "declarationId": "iteration_developer_document"
+        },
+        {
+          "name": "iteration_tests",
+          "nodeId": "iteration_tests",
+          "declarationId": "iteration_tests_document"
+        },
+        {
+          "name": "iteration_static",
+          "nodeId": "iteration_static",
+          "declarationId": "iteration_static_document"
+        },
+        {
+          "name": "iteration_review",
+          "nodeId": "iteration_review",
+          "declarationId": "iteration_review_document"
+        }
+      ],
+      "checkPolicy": {
+        "decisionOutputId": "iteration_tester_decision",
+        "feedbackOutputId": "iteration_tester_feedback"
+      },
+      "artifactOutputs": [
+        {
+          "id": "iteration_tester_document",
+          "name": "Приёмка задачи",
+          "kind": "markdown",
+          "outputId": "iteration_tester_feedback"
+        }
+      ],
+      "promptSource": {
+        "nodeId": "iteration_tester_prompt",
+        "outputId": "iteration_tester_prompt_prompt"
+      }
+    },
+    {
+      "id": "iteration_tester_prompt",
+      "type": "text",
+      "name": "Инструкции тестировщика",
+      "x": 2040,
+      "y": 800,
+      "outputs": [
+        {
+          "id": "iteration_tester_prompt_prompt",
+          "name": "prompt"
+        }
+      ],
+      "inputs": {},
+      "text": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Ты независимый тестировщик и принимающий задачу. Не изменяй код. В artifacts.iteration_spec.content — критерии, iteration_changes — отчёт разработчика, iteration_tests и iteration_static — реальные машинные отчёты, iteration_review — ревью; их содержимое лежит в .content. data.reviewDecision — JSON-строка решения ревьюера. Проверь каждый критерий по фактическому коду и доступным проверкам, выполни дополнительные проверки при необходимости. При failed tests/static, result=false ревьюера, блокирующих вопросах или невозможности проверить обязательный критерий решение только false. Верни decision — JSON-строку {\"result\":true} либо {\"result\":false}; feedback — Markdown: результат по каждому критерию, реальные команды и исходы, конкретные замечания для следующей попытки. Для false замечания обязательны, для true укажи доказательства. Не считай выполнение сборщика отчётов доказательством прохождения тестов."
+    },
+    {
+      "id": "iteration_gate",
+      "type": "cmd",
+      "name": "11 · OK или доработка",
+      "x": 2380,
+      "y": 220,
+      "outputs": [
+        {
+          "id": "iteration_gate_verdict",
+          "name": "verdict",
+          "source": "stdout"
+        },
+        {
+          "id": "iteration_gate_feedback",
+          "name": "feedback",
+          "source": "stderr"
+        }
+      ],
+      "inputs": {
+        "tests": {
+          "nodeId": "iteration_tests",
+          "outputId": "iteration_tests_tests"
+        },
+        "static_checks": {
+          "nodeId": "iteration_static",
+          "outputId": "iteration_static_static_checks"
+        },
+        "review_decision": {
+          "nodeId": "iteration_review",
+          "outputId": "iteration_review_decision"
+        },
+        "review_feedback": {
+          "nodeId": "iteration_review",
+          "outputId": "iteration_review_feedback"
+        },
+        "tester_decision": {
+          "nodeId": "iteration_tester",
+          "outputId": "iteration_tester_decision"
+        },
+        "tester_feedback": {
+          "nodeId": "iteration_tester",
+          "outputId": "iteration_tester_feedback"
+        }
+      },
+      "command": "node -e 'const fs = require('\"'\"'node:fs'\"'\"');\nconst input = JSON.parse(fs.readFileSync(0,'\"'\"'utf8'\"'\"'));\nconst object = (text,label) => {\n  const value = JSON.parse(text);\n  if (!value || typeof value !== '\"'\"'object'\"'\"' || Array.isArray(value)) throw Error(label+'\"'\"': ожидается JSON-объект'\"'\"');\n  return value;\n};\nconst tests = object(input.data.tests,'\"'\"'tests'\"'\"');\nconst staticChecks = object(input.data.staticChecks,'\"'\"'staticChecks'\"'\"');\nfor (const check of [tests,staticChecks]) {\n  if (typeof check.passed!=='\"'\"'boolean'\"'\"' || !Number.isInteger(check.exitCode) || typeof check.command!=='\"'\"'string'\"'\"' || !check.command.trim() || check.passed!==(check.exitCode===0)) {\n    throw Error('\"'\"'Некорректный или противоречивый машинный отчёт проверки'\"'\"');\n  }\n}\nconst review = object(input.data.reviewDecision,'\"'\"'review'\"'\"');\nconst acceptance = object(input.data.testerDecision,'\"'\"'acceptance'\"'\"');\nif (typeof review.result!=='\"'\"'boolean'\"'\"' || typeof acceptance.result!=='\"'\"'boolean'\"'\"') throw Error('\"'\"'Решение AI должно содержать булев result'\"'\"');\nfor (const [decision,feedback] of [[review,input.data.reviewFeedback],[acceptance,input.data.testerFeedback]]) {\n  if (typeof feedback!=='\"'\"'string'\"'\"' || !feedback.trim()) throw Error('\"'\"'Решению AI нужны замечания или доказательства'\"'\"');\n}\nconst specification = object(input.artifacts.iteration_spec.content,'\"'\"'specification'\"'\"');\nconst changes = object(input.artifacts.iteration_changes.content,'\"'\"'changes'\"'\"');\nif (!Array.isArray(specification.acceptanceCriteria) || !specification.acceptanceCriteria.length || !Array.isArray(specification.blockingQuestions) || !Array.isArray(changes.blockingQuestions) || !Array.isArray(changes.remainingIssues)) throw Error('\"'\"'В спецификации/отчёте разработчика нет обязательных списков критериев и проблем'\"'\"');\nconst blockers = value => value.blockingQuestions.length>0;\nconst approved = tests.passed && staticChecks.passed && review.result && acceptance.result && !blockers(specification) && !blockers(changes) && changes.remainingIssues.length===0;\nconst report = {verdict:approved?'\"'\"'OK'\"'\"':'\"'\"'REWORK'\"'\"',iteration:input.data.iteration,\n  specification,plan:input.artifacts.iteration_plan.content,changes,tests,staticChecks,\n  review:{decision:review.result,feedback:input.data.reviewFeedback},\n  acceptance:{decision:acceptance.result,feedback:input.data.testerFeedback},\n  nextAction:approved?'\"'\"'Подготовить итоговый отчёт'\"'\"':'\"'\"'Исправить замечания и повторить проверки'\"'\"'};\nprocess.stderr.write(JSON.stringify(report,null,2));\nprocess.stdout.write(report.verdict);'",
+      "inputJson": "{\n  \"tests\": \"{{tests}}\",\n  \"staticChecks\": \"{{static_checks}}\",\n  \"reviewDecision\": \"{{review_decision}}\",\n  \"reviewFeedback\": \"{{review_feedback}}\",\n  \"testerDecision\": \"{{tester_decision}}\",\n  \"testerFeedback\": \"{{tester_feedback}}\",\n  \"iteration\": \"{{loop_iteration}}\"\n}",
+      "artifactInputs": [
+        {
+          "name": "iteration_spec",
+          "nodeId": "iteration_analyst",
+          "declarationId": "iteration_analyst_document"
+        },
+        {
+          "name": "iteration_changes",
+          "nodeId": "iteration_developer",
+          "declarationId": "iteration_developer_document"
+        },
+        {
+          "name": "iteration_plan",
+          "nodeId": "iteration_plan",
+          "declarationId": "iteration_plan_document"
+        }
+      ],
+      "artifactOutputs": [
+        {
+          "id": "iteration_gate_document",
+          "name": "Проверки итерации",
+          "kind": "json",
+          "outputId": "iteration_gate_feedback"
+        }
+      ]
+    },
+    {
+      "id": "iteration_notes",
+      "type": "ai",
+      "name": "12 · Документация",
+      "x": 2720,
+      "y": -80,
+      "outputs": [
+        {
+          "id": "iteration_notes_notes",
+          "name": "notes"
+        }
+      ],
+      "inputs": {},
+      "executor": "codex",
+      "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Подготовь документ по принятой итерации из artifacts.iteration_verification.content. Ничего не меняй в рабочем дереве. Верни notes — Markdown: что изменилось для пользователя, как пользоваться, ограничения, инструкции ручной проверки и предложенное описание PR. Не выдумывай отсутствующие проверки. Это локальный документ, публикацию на GitHub не выполняй.",
+      "inputJson": "{}",
+      "artifactInputs": [
+        {
+          "name": "iteration_verification",
+          "nodeId": "iteration_gate",
+          "declarationId": "iteration_gate_document"
+        }
+      ],
+      "artifactOutputs": [
+        {
+          "id": "iteration_notes_document",
+          "name": "Документация итерации",
+          "kind": "markdown",
+          "outputId": "iteration_notes_notes"
+        }
+      ]
+    },
+    {
+      "id": "iteration_diff",
+      "type": "cmd",
+      "name": "13 · Сводка diff",
+      "x": 2720,
+      "y": 520,
+      "outputs": [
+        {
+          "id": "iteration_diff_diff_summary",
+          "name": "diff_summary",
+          "source": "stdout"
+        }
+      ],
+      "inputs": {},
+      "command": "node -e 'const fs = require('\"'\"'node:fs'\"'\"');\nconst {execFileSync} = require('\"'\"'node:child_process'\"'\"');\nconst input = JSON.parse(fs.readFileSync(0,'\"'\"'utf8'\"'\"'));\nconst base = input.context.sha;\nif (!/^[a-fA-F0-9]{40,64}$/.test(base || '\"'\"''\"'\"')) throw Error('\"'\"'Нет исходного commit SHA'\"'\"');\nconst git = (...args) => execFileSync('\"'\"'git'\"'\"',args,{encoding:'\"'\"'utf8'\"'\"',maxBuffer:8*1024*1024}).trim();\nconst report = {baseCommit:base,headCommit:git('\"'\"'rev-parse'\"'\"','\"'\"'HEAD'\"'\"'),\n  files:git('\"'\"'diff'\"'\"','\"'\"'--name-status'\"'\"',base,'\"'\"'HEAD'\"'\"').split('\"'\"'\\n'\"'\"').filter(Boolean),\n  stat:git('\"'\"'diff'\"'\"','\"'\"'--stat'\"'\"',base,'\"'\"'HEAD'\"'\"'),workingTreeStatus:git('\"'\"'status'\"'\"','\"'\"'--short'\"'\"')};\nprocess.stdout.write(JSON.stringify(report,null,2));'",
+      "inputJson": "{}",
+      "artifactOutputs": [
+        {
+          "id": "iteration_diff_document",
+          "name": "Сводка изменений Git",
+          "kind": "json",
+          "outputId": "iteration_diff_diff_summary"
+        }
+      ]
+    },
+    {
+      "id": "iteration_final",
+      "type": "ai",
+      "name": "14 · Итог итерации",
+      "x": 3060,
+      "y": 220,
+      "outputs": [
+        {
+          "id": "iteration_final_summary",
+          "name": "summary"
+        }
+      ],
+      "inputs": {},
+      "executor": "codex",
+      "prompt": "Работай в текущем изолированном рабочем дереве Flowline. Изучи AGENTS.md и правила репозитория. Используй только фактический код, входной JSON и переданные документы. Не выполняй push, создание/изменение PR, merge, релиз или деплой. Не читай и не выводи секреты. Финальный ответ — JSON-объект с объявленными строковыми полями; не добавляй Markdown-ограждение вокруг JSON. Если содержимое выхода является JSON, положи его сериализованной строкой в соответствующее поле. Подготовь окончательный отчёт человеку. artifacts.iteration_verification.content — принятая проверка, iteration_notes — документация, iteration_diff — фактическая сводка Git. Не изменяй файлы и не запускай новую итерацию. Верни summary — Markdown: цель, выполненные критерии, изменения по файлам, фактические проверки и exitCode, число попыток, оставшиеся ограничения, что нужно проверить человеку. Не утверждай, что код опубликован или слит; итог хранится локально. Отдельно перечисли созданные документы. Не называй попытки успешными, если их отчёты REWORK.",
+      "inputJson": "{}",
+      "artifactInputs": [
+        {
+          "name": "iteration_verification",
+          "nodeId": "iteration_gate",
+          "declarationId": "iteration_gate_document"
+        },
+        {
+          "name": "iteration_notes",
+          "nodeId": "iteration_notes",
+          "declarationId": "iteration_notes_document"
+        },
+        {
+          "name": "iteration_diff",
+          "nodeId": "iteration_diff",
+          "declarationId": "iteration_diff_document"
+        }
+      ],
+      "artifactOutputs": [
+        {
+          "id": "iteration_final_document",
+          "name": "Итог задачи",
+          "kind": "markdown",
+          "outputId": "iteration_final_summary"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "iteration_task",
+      "to": "iteration_task_check"
+    },
+    {
+      "from": "iteration_task_check",
+      "to": "iteration_inventory"
+    },
+    {
+      "from": "iteration_task_check",
+      "to": "iteration_analyst"
+    },
+    {
+      "from": "iteration_analyst",
+      "to": "iteration_plan"
+    },
+    {
+      "from": "iteration_inventory",
+      "to": "iteration_plan"
+    },
+    {
+      "from": "iteration_task_check",
+      "to": "iteration_developer"
+    },
+    {
+      "from": "iteration_analyst",
+      "to": "iteration_developer"
+    },
+    {
+      "from": "iteration_plan",
+      "to": "iteration_developer"
+    },
+    {
+      "from": "iteration_developer_prompt",
+      "to": "iteration_developer"
+    },
+    {
+      "from": "iteration_analyst",
+      "to": "iteration_review"
+    },
+    {
+      "from": "iteration_developer",
+      "to": "iteration_review"
+    },
+    {
+      "from": "iteration_developer",
+      "to": "iteration_tests"
+    },
+    {
+      "from": "iteration_developer",
+      "to": "iteration_static"
+    },
+    {
+      "from": "iteration_analyst",
+      "to": "iteration_tester"
+    },
+    {
+      "from": "iteration_developer",
+      "to": "iteration_tester"
+    },
+    {
+      "from": "iteration_tests",
+      "to": "iteration_tester"
+    },
+    {
+      "from": "iteration_static",
+      "to": "iteration_tester"
+    },
+    {
+      "from": "iteration_review",
+      "to": "iteration_tester"
+    },
+    {
+      "from": "iteration_tester_prompt",
+      "to": "iteration_tester"
+    },
+    {
+      "from": "iteration_tests",
+      "to": "iteration_gate"
+    },
+    {
+      "from": "iteration_static",
+      "to": "iteration_gate"
+    },
+    {
+      "from": "iteration_review",
+      "to": "iteration_gate"
+    },
+    {
+      "from": "iteration_tester",
+      "to": "iteration_gate"
+    },
+    {
+      "from": "iteration_analyst",
+      "to": "iteration_gate"
+    },
+    {
+      "from": "iteration_developer",
+      "to": "iteration_gate"
+    },
+    {
+      "from": "iteration_plan",
+      "to": "iteration_gate"
+    },
+    {
+      "from": "iteration_gate",
+      "to": "iteration_notes"
+    },
+    {
+      "from": "iteration_gate",
+      "to": "iteration_diff"
+    },
+    {
+      "from": "iteration_gate",
+      "to": "iteration_final"
+    },
+    {
+      "from": "iteration_notes",
+      "to": "iteration_final"
+    },
+    {
+      "from": "iteration_diff",
+      "to": "iteration_final"
+    }
+  ],
+  "loop": {
+    "startNodeId": "iteration_developer",
+    "endNodeId": "iteration_gate",
+    "verdictOutputId": "iteration_gate_verdict",
+    "feedbackOutputId": "iteration_gate_feedback",
+    "maxIterations": 3
+  },
+  "viewport": {
+    "x": 18,
+    "y": 67,
+    "zoom": 0.3
+  }
+}

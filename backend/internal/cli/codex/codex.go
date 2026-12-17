@@ -38,6 +38,13 @@ func (e *Executor) Execute(ctx context.Context, node model.Node, cwd, prompt str
 		argv = append(argv, "--model", e.config.Model)
 	}
 	argv = append(argv, "-")
+	if err := process.RecordPreparedRequest(ctx, model.PreparedRequest{
+		Kind: "codex", Sequence: 1, Model: e.config.Model, Command: argv,
+		Stdin: prompt, OutputSchema: json.RawMessage(schema),
+	}); err != nil {
+		return nil, -1, err
+	}
+
 	transcript, code, err := process.RunProcess(ctx, argv, cwd, prompt, log)
 	if err != nil {
 		return nil, code, fmt.Errorf("Codex CLI: %w", err)

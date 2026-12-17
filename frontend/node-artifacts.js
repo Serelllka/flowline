@@ -1,0 +1,131 @@
+'use strict';
+(function(root) {
+  const graph = typeof module !== 'undefined' && module.exports ? require('./graph.js') : root.FlowlineGraph;
+  const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const inputDrafts = new WeakMap();
+  const validationError = node => inputDrafts.get(node)?.error || '';
+  const option = (value, label, selected) => `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
+
+  function parseInputs(text) {
+    const inputs = JSON.parse(text);
+    if (!Array.isArray(inputs)) throw Error('Входы документов должны быть массивом.');
+    const names = new Set();
+    for (const input of inputs) {
+      if (!input || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(input.name) || names.has(input.name)) throw Error('Имена входов должны быть уникальными.');
+      names.add(input.name);
+      if (input.versionId ? (input.nodeId || input.declarationId) : !(input.nodeId && input.declarationId)) throw Error('Выберите версию или документ блока.');
+    }
+    return inputs;
+  }
+
+  function outputOptions(outputs, selected, placeholder) {
+    return option('', placeholder, !selected) + (selected && !outputs.some(output => output.id === selected)
+      ? option(selected, 'Результат недоступен', true) : '') + outputs.map(output => option(output.id, output.name, output.id === selected)).join('');
+  }
+
+  function form(node, {sources = []} = {}) {
+    const type = graph.executionType(node);
+    if (type === 'condition') return '';
+    const inputs = node.artifactInputs || [], declarations = node.artifactOutputs || [], outputs = node.outputs || [];
+    const rawDraft = inputDrafts.get(node), rawError = validationError(node);
+    const missingSource = inputs.some(input => !input.versionId && !sources.some(source => source.nodeId === input.nodeId && source.declarationId === input.declarationId));
+    const invalidDeclaration = declarations.some(item => !['text','markdown','json'].includes(item.kind) || (item.outputId && !outputs.some(output => output.id === item.outputId)));
+    const invalidCheck = node.checkPolicy && ['decisionOutputId','feedbackOutputId'].some(key => !outputs.some(output => output.id === node.checkPolicy[key]));
+    const rows = inputs.map((input, index) => {
+      const source = sources.find(source => source.nodeId === input.nodeId && source.declarationId === input.declarationId);
+      const label = input.versionId ? 'Из библиотеки · версия закреплена' : source ? `${source.nodeName} / ${source.name}` : 'Источник недоступен — проверьте связи';
+      return `<div class="input-binding"><span><strong>${esc(input.name)}</strong><small${!input.versionId && !source ? ' class="form-error"' : ''}>${esc(label)}</small></span><button type="button" class="icon-button" data-document-remove="${index}" aria-label="Удалить документ">×</button></div>`;
+    }).join('');
+    const bindings = type === 'text' ? '' : `<div class="field"><div class="field-label">Документы для блока</div>${rows}<div class="input-binding"><select class="select-input" id="document-source" aria-label="Документ из блока">${option('', sources.length ? 'Выберите документ из блока' : 'Нет документов в связанных блоках', true)}${sources.map((source,index) => option(index, `${source.nodeName} / ${source.name}`, false)).join('')}</select><button type="button" class="button secondary" id="add-document-input" disabled>Добавить</button></div><button type="button" class="button secondary" id="pick-artifact-input">Из библиотеки</button><details class="config-section" data-config-section="document-json"${rawError ? ' open data-config-error="true"' : ''}><summary>JSON привязок</summary><textarea class="input json-input code-input" id="node-artifact-inputs" aria-label="JSON привязок документов" spellcheck="false">${esc(rawDraft?.text ?? JSON.stringify(inputs,null,2))}</textarea><p class="form-error" id="artifact-input-error"${rawError ? '' : ' hidden'}>${esc(rawError)}</p></details></div>`;
+    const publications = declarations.map((item,index) => {
+      const unknownKind = !['text','markdown','json'].includes(item.kind);
+      const missingOutput = item.outputId && !outputs.some(output => output.id === item.outputId);
+      return `<div class="artifact-declaration" data-declaration="${index}"><label class="field-label">Название документа<input class="input" data-declaration-name value="${esc(item.name)}"></label><label class="field-label">Формат<select class="select-input" data-declaration-kind${unknownKind ? ' aria-invalid="true"' : ''}>${unknownKind ? option(item.kind, `Неизвестный формат: ${item.kind || 'не задан'}`, true) : ''}${[['text','Текст'],['markdown','Markdown'],['json','JSON']].map(([value,label]) => option(value,label,item.kind===value)).join('')}</select></label><label class="field-label">Содержимое документа<select class="select-input" data-declaration-output${missingOutput ? ' aria-invalid="true"' : ''}>${outputOptions(outputs,item.outputId,'Файл из рабочего дерева')}</select></label>${item.outputId ? '' : `<label class="field-label">Путь к файлу<input class="input" data-declaration-path placeholder="docs/spec.md" value="${esc(item.path || '')}"></label>`}<button type="button" class="icon-button" data-declaration-remove aria-label="Удалить публикацию документа">×</button></div>`;
+    }).join('');
+    const check = type !== 'ai' ? '' : `<details class="config-section" data-config-section="check-policy"${invalidCheck ? ' open data-config-error="true"' : ''}><summary>Проверка результата <span class="config-summary">${invalidCheck ? 'Выберите результаты' : node.checkPolicy ? 'Настроена' : 'Не задана'}</span></summary><div class="field"><label><input type="checkbox" id="check-policy-enabled" ${node.checkPolicy ? 'checked' : ''}> Использовать блок для проверки результата</label>${node.checkPolicy ? [['decision','Результат с решением'],['feedback','Результат с замечаниями']].map(([key,label]) => `<label class="field-label">${label}<select class="select-input" data-check-field="${key}OutputId"${!outputs.some(output => output.id === node.checkPolicy[key+'OutputId']) ? ' aria-invalid="true"' : ''}>${outputOptions(outputs,node.checkPolicy[key+'OutputId'],'Выберите результат')}</select></label>`).join('') : ''}</div></details>`;
+    return `<details class="config-section" data-config-section="documents"${missingSource || invalidDeclaration || rawError ? ' open data-config-error="true"' : ''}><summary>Документы <span class="config-summary">${inputs.length + declarations.length}${rawError ? ' · исправьте JSON' : missingSource ? ' · источник недоступен' : invalidDeclaration ? ' · проверьте настройки' : ''}</span></summary>${bindings}<div class="field"><div class="field-label">Создаваемые документы</div>${publications}<button type="button" class="button secondary" id="add-artifact-output">Добавить документ</button></div></details>${check}`;
+  }
+
+  function bind(panel,node,{changed,render,newID,pickVersion,sources = []}) {
+    const save = () => { changed(); render(); };
+    const input = panel.querySelector('#node-artifact-inputs');
+    if (input) {
+      const updateDraft = () => {
+        let error = '';
+        try { node.artifactInputs = parseInputs(input.value); }
+        catch (cause) { error = cause.message; }
+        inputDrafts.set(node,{text:input.value,error});
+        const field = panel.querySelector('#artifact-input-error');
+        field.hidden = !error;
+        field.textContent = error;
+        return !error;
+      };
+      input.oninput = () => { updateDraft(); changed(); };
+      input.onchange = () => { if (updateDraft()) save(); };
+    }
+    panel.querySelectorAll('[data-document-remove]').forEach(button => {
+      button.onclick = () => {
+        if (validationError(node)) return;
+        node.artifactInputs.splice(Number(button.dataset.documentRemove),1);
+        inputDrafts.delete(node);
+        save();
+      };
+    });
+    const sourceSelect = panel.querySelector('#document-source'), addInput = panel.querySelector('#add-document-input');
+    if (sourceSelect && addInput) {
+      sourceSelect.onchange = () => { addInput.disabled = sourceSelect.value === ''; };
+      addInput.onclick = () => {
+        if (validationError(node)) return;
+        const source = sourceSelect.value === '' ? null : sources[Number(sourceSelect.value)];
+        if (!source) return;
+        const names = new Set((node.artifactInputs || []).map(item => item.name));
+        const base = /^[A-Za-z_][A-Za-z0-9_]*$/.test(source.name) ? source.name : 'document';
+        let name = base, suffix = 2;
+        while (names.has(name)) name = `${base}_${suffix++}`;
+        (node.artifactInputs ||= []).push({name,nodeId:source.nodeId,declarationId:source.declarationId});
+        inputDrafts.delete(node);
+        save();
+      };
+    }
+    panel.querySelectorAll('[data-declaration]').forEach(row => {
+      const index = Number(row.dataset.declaration), item = node.artifactOutputs[index];
+      row.querySelector('[data-declaration-name]').oninput = e => { item.name = e.target.value; changed(); };
+      row.querySelector('[data-declaration-kind]').onchange = e => { item.kind = e.target.value; save(); };
+      row.querySelector('[data-declaration-output]').onchange = e => {
+        delete item.path;
+        delete item.outputId;
+        if (e.target.value) item.outputId = e.target.value;
+        else item.path = '';
+        save();
+      };
+      const path = row.querySelector('[data-declaration-path]');
+      if (path) path.oninput = e => { item.path = e.target.value; changed(); };
+      row.querySelector('[data-declaration-remove]').onclick = () => { node.artifactOutputs.splice(index,1); save(); };
+    });
+    const pick = panel.querySelector('#pick-artifact-input');
+    if (pick) pick.onclick = () => pickVersion?.(pin => {
+      if (validationError(node)) throw Error('Сначала исправьте JSON привязок документов.');
+      if ((node.artifactInputs || []).some(item => item.name === pin.name)) throw Error('Имя входа уже используется.');
+      (node.artifactInputs ||= []).push(pin);
+      inputDrafts.delete(node);
+      save();
+    }, {reservedNames:(node.artifactInputs || []).map(item => item.name)});
+    const add = panel.querySelector('#add-artifact-output');
+    if (add) add.onclick = () => {
+      (node.artifactOutputs ||= []).push({id:newID('declaration'),name:'Документ',kind:'text',...(node.outputs?.[0] ? {outputId:node.outputs[0].id} : {path:''})});
+      save();
+    };
+    const enabled = panel.querySelector('#check-policy-enabled');
+    if (enabled) enabled.onchange = () => {
+      if (enabled.checked) node.checkPolicy = {decisionOutputId:'',feedbackOutputId:''};
+      else delete node.checkPolicy;
+      save();
+    };
+    panel.querySelectorAll('[data-check-field]').forEach(field => {
+      field.onchange = () => { node.checkPolicy[field.dataset.checkField] = field.value; save(); };
+    });
+  }
+  const exported = {form,bind,parseInputs,validationError};
+  if (typeof module !== 'undefined') module.exports = exported;
+  else root.FlowlineNodeArtifacts = exported;
+})(globalThis);

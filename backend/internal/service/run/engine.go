@@ -5,21 +5,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"flowline/internal/cli/process"
+	"flowline/internal/client/chatgpt"
 	"flowline/internal/model"
 	"flowline/internal/repository/git"
 	"flowline/internal/repository/sqlite"
+	"flowline/internal/service/composition"
 	"flowline/internal/service/graph"
 )
 
 type activeRun struct {
-	run       model.Run
-	executors map[string]model.Executor
-	cancel    context.CancelFunc
-	done      chan struct{}
+	wake           chan struct{}
+	lastSaved      model.Run
+	conditionLoops []*conditionLoop
+	run            model.Run
+	executors      map[string]model.Executor
+	cancel         context.CancelFunc
+	done           chan struct{}
+	loopBody       map[string]bool
+	loopApproved   bool
+	loopBase       string
 }
 
 type Engine struct {
@@ -27,9 +37,11 @@ type Engine struct {
 	store        *sqlite.Store
 	dataDir      string
 	settingsPath string
+	chatGPT      *chatgpt.Client
 	executors    map[string]model.Executor
 	configs      []model.ExecutorConfig
 	provider     model.PRProvider
+	registries   map[string]map[string]model.Executor
 	active       map[string]*activeRun
 	parallel     int
 	closing      bool
@@ -41,8 +53,14 @@ func NewEngine(store *sqlite.Store, dataDir, settingsPath string, executors []mo
 		registry[executor.Info().ID] = executor
 	}
 
-	return &Engine{store: store, dataDir: dataDir, settingsPath: settingsPath, executors: registry, provider: provider, active: make(map[string]*activeRun), parallel: 4}
+	return &Engine{
+		store: store, dataDir: dataDir, settingsPath: settingsPath,
+		executors: registry, provider: provider, chatGPT: chatgpt.New(dataDir),
+		registries: make(map[string]map[string]model.Executor), active: make(map[string]*activeRun), parallel: 4,
+	}
 }
+
+func (e *Engine) ChatGPT() *chatgpt.Client { return e.chatGPT }
 
 func timestamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
@@ -80,13 +98,12 @@ func (e *Engine) Start(ctx context.Context, pipelineID, repositoryID, branch str
 	e.mu.Unlock()
 
 	for _, node := range p.Nodes {
-		if node.ExecutionType() == "cmd" {
+		if node.ExecutionType() != "ai" {
 			continue
 		}
 
-		executor := registry[node.Executor]
-		if executor == nil || !executor.Info().Available {
-			return model.Run{}, fmt.Errorf("%s: исполнитель %q недоступен", node.Name, node.Executor)
+		if err := validateExecutor(node, registry[node.Executor]); err != nil {
+			return model.Run{}, err
 		}
 	}
 
@@ -114,9 +131,55 @@ func (e *Engine) Start(ctx context.Context, pipelineID, repositoryID, branch str
 		gitContext.PR = pr
 	}
 
-	run := model.Run{ID: model.NewID(), PipelineID: p.ID, PipelineName: p.Name, Status: "running", CreatedAt: timestamp(), Snapshot: p, Context: gitContext, Nodes: make(map[string]*model.NodeRun), ExecutorConfigs: configs}
+	for _, config := range configs {
+		if config.APIKeyEnv != "" {
+			process.RegisterSecret(os.Getenv(config.APIKeyEnv))
+		}
+	}
+	projectContext, err := e.store.ProjectContext(repositoryID)
+	if err != nil {
+		return model.Run{}, err
+	}
+	targets, err := e.store.EnsureArtifactTargets(repositoryID, p)
+	if err != nil {
+		return model.Run{}, err
+	}
+	run := model.Run{FormatVersion: 2, CheckpointID: model.NewID(), ArtifactTargets: targets, ID: model.NewID(), PipelineID: p.ID, PipelineName: p.Name, Status: "running", CreatedAt: timestamp(), Snapshot: p, Context: gitContext, Nodes: make(map[string]*model.NodeRun), ExecutorConfigs: configs}
+	if projectContext.ID != "" {
+		run.ProjectContext = &projectContext
+	}
+	if err := composition.ValidatePinnedInputs(run, e.store); err != nil {
+		return model.Run{}, err
+	}
+	loopBody, err := graph.LoopBody(p)
+	if err != nil {
+		return model.Run{}, err
+	}
+
+	repeats, err := graph.ConditionLoops(p)
+	if err != nil {
+		return model.Run{}, err
+	}
+	conditionLoops := make([]*conditionLoop, 0, len(repeats))
+	for _, repeat := range repeats {
+		conditionLoops = append(conditionLoops, &conditionLoop{RepeatLoop: repeat})
+	}
+
+	if p.Loop != nil || len(repeats) > 0 {
+		run.Iteration = 1
+		run.Attempts = make(map[string][]*model.NodeRun)
+	}
+
 	for _, node := range p.Nodes {
-		run.Nodes[node.ID] = &model.NodeRun{NodeID: node.ID, Status: "waiting", Inputs: map[string]string{}, Outputs: map[string]string{}}
+		run.Nodes[node.ID] = &model.NodeRun{AttemptID: model.NewID(), NodeID: node.ID, Status: "waiting", Inputs: map[string]string{}, Outputs: map[string]string{}}
+		for _, repeat := range repeats {
+			if repeat.Body[node.ID] {
+				run.Nodes[node.ID].Iteration = 1
+			}
+		}
+		if loopBody[node.ID] {
+			run.Nodes[node.ID].Iteration = 1
+		}
 	}
 
 	e.mu.Lock()
@@ -125,12 +188,14 @@ func (e *Engine) Start(ctx context.Context, pipelineID, repositoryID, branch str
 		return model.Run{}, errors.New("приложение завершает работу")
 	}
 
-	if err := e.store.SaveRun(run); err != nil {
+	runCtx, cancel := context.WithCancel(context.Background())
+	active := &activeRun{wake: make(chan struct{}, 1), run: run, executors: registry, cancel: cancel, done: make(chan struct{}), loopBody: loopBody, conditionLoops: conditionLoops}
+	if err := e.store.CreateRun(run, checkpoint(active, "created")); err != nil {
+		cancel()
 		return model.Run{}, err
 	}
-
-	runCtx, cancel := context.WithCancel(context.Background())
-	active := &activeRun{run: run, executors: registry, cancel: cancel, done: make(chan struct{})}
+	active.lastSaved = copyRun(run)
+	e.registries[run.ID] = registry
 	e.active[run.ID] = active
 	go e.schedule(runCtx, active)
 
@@ -160,6 +225,37 @@ func (e *Engine) Cancel(id string) (model.Run, error) {
 	active := e.active[id]
 	if active != nil {
 		active.cancel()
+	} else {
+		saved, err := e.store.Run(id)
+		if err != nil {
+			e.mu.Unlock()
+			return model.Run{}, err
+		}
+		if saved.Status == "paused" {
+			cp, err := e.store.Checkpoint(id, saved.CheckpointID)
+			if err != nil {
+				e.mu.Unlock()
+				return model.Run{}, err
+			}
+			saved.Status, saved.FinishedAt = "cancelled", timestamp()
+			for _, state := range saved.Nodes {
+				if state.Status == "waiting" {
+					state.Status, state.FinishedAt = "cancelled", saved.FinishedAt
+				}
+			}
+			expected := saved.Revision
+			saved.Revision++
+			saved.CheckpointID = model.NewID()
+			cp.ID, cp.Revision, cp.CreatedAt, cp.Reason, cp.RunStatus = saved.CheckpointID, saved.Revision, timestamp(), "cancelled", "cancelled"
+			for nodeID, state := range saved.Nodes {
+				cut := cp.Nodes[nodeID]
+				cut.Status = state.Status
+				cp.Nodes[nodeID] = cut
+			}
+			err = e.store.PersistTransition(saved, cp, expected, nil)
+			e.mu.Unlock()
+			return saved, err
+		}
 	}
 	e.mu.Unlock()
 
@@ -184,4 +280,6 @@ func (e *Engine) Close() {
 	for _, active := range pending {
 		<-active.done
 	}
+
+	e.chatGPT.Close()
 }

@@ -64,8 +64,12 @@ func transformInputJSON(input *string, transform func(string) (string, error)) (
 }
 
 func nodeTokens(n model.Node) ([]string, error) {
+	if n.ExecutionType() == "condition" {
+		return conditionTokens(n)
+	}
+
 	var tokens []string
-	if n.ExecutionType() == "ai" {
+	if n.ExecutionType() == "ai" && n.PromptSource == nil {
 		var err error
 		tokens, err = promptTokens(n.Prompt)
 		if err != nil {
@@ -100,11 +104,14 @@ func ResolveInputJSON(p model.Pipeline, n model.Node, gitContext model.GitContex
 
 	predecessors := map[string]map[string]string{}
 	for _, edge := range p.Edges {
-		if edge.To != n.ID {
+		if edge.To != n.ID || edge.Loop {
 			continue
 		}
 
 		previous := runs[edge.From]
+		if previous != nil && ((previous.Status == "skipped" && previous.SkipReason == "branch") || (previous.Status == "success" && !ActiveEdge(edge, runs))) {
+			continue
+		}
 		if previous == nil || previous.Status != "success" {
 			return nil, fmt.Errorf("блок %q ещё не завершён успешно", edge.From)
 		}

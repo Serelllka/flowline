@@ -12,17 +12,25 @@ type Source struct {
 }
 
 type Node struct {
-	ID        string            `json:"id"`
-	Type      string            `json:"type"`
-	Name      string            `json:"name"`
-	Executor  string            `json:"executor"`
-	Prompt    string            `json:"prompt"`
-	Command   string            `json:"command,omitempty"`
-	InputJSON *string           `json:"inputJson,omitempty"`
-	X         float64           `json:"x"`
-	Y         float64           `json:"y"`
-	Outputs   []Output          `json:"outputs"`
-	Inputs    map[string]Source `json:"inputs"`
+	ArtifactInputs  []ArtifactBinding     `json:"artifactInputs,omitempty"`
+	ArtifactOutputs []ArtifactDeclaration `json:"artifactOutputs,omitempty"`
+	CheckPolicy     *CheckPolicy          `json:"checkPolicy,omitempty"`
+	MaxIterations   int                   `json:"maxIterations,omitempty"`
+	ID              string                `json:"id"`
+	Type            string                `json:"type"`
+	Name            string                `json:"name"`
+	Executor        string                `json:"executor"`
+	ChatGPTMode     string                `json:"chatgptMode,omitempty"`
+	ChatGPTModel    string                `json:"chatgptModel,omitempty"`
+	Prompt          string                `json:"prompt"`
+	PromptSource    *Source               `json:"promptSource,omitempty"`
+	Text            string                `json:"text,omitempty"`
+	Command         string                `json:"command,omitempty"`
+	InputJSON       *string               `json:"inputJson,omitempty"`
+	X               float64               `json:"x"`
+	Y               float64               `json:"y"`
+	Outputs         []Output              `json:"outputs"`
+	Inputs          map[string]Source     `json:"inputs"`
 }
 
 // ExecutionType keeps role-based and empty legacy types AI-compatible.
@@ -32,12 +40,20 @@ func (n Node) ExecutionType() string {
 		return "ai"
 	case "cmd":
 		return "cmd"
+	case "text":
+		return "text"
+	case "condition":
+		return "condition"
 	default:
 		return ""
 	}
 }
 
 func (n Node) UsesJSONInput() bool {
+	if n.ExecutionType() == "text" || n.ExecutionType() == "condition" {
+		return false
+	}
+
 	return n.Type == "ai" || n.Type == "cmd" || n.InputJSON != nil
 }
 
@@ -64,8 +80,10 @@ func (n Node) ValidOutputSource(o Output) bool {
 }
 
 type Edge struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	Branch string `json:"branch,omitempty"`
+	Loop   bool   `json:"loop,omitempty"`
+	From   string `json:"from"`
+	To     string `json:"to"`
 }
 
 type Viewport struct {
@@ -75,11 +93,21 @@ type Viewport struct {
 }
 
 type Pipeline struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Nodes       []Node   `json:"nodes"`
-	Edges       []Edge   `json:"edges"`
-	Viewport    Viewport `json:"viewport"`
-	UpdatedAt   string   `json:"updatedAt"`
+	Loop        *LoopConfig `json:"loop,omitempty"`
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	Nodes       []Node      `json:"nodes"`
+	Edges       []Edge      `json:"edges"`
+	Viewport    Viewport    `json:"viewport"`
+	UpdatedAt   string      `json:"updatedAt"`
+}
+
+// LoopConfig repeats a bounded DAG section until its final verdict is OK.
+type LoopConfig struct {
+	StartNodeID      string `json:"startNodeId"`
+	EndNodeID        string `json:"endNodeId"`
+	VerdictOutputID  string `json:"verdictOutputId"`
+	FeedbackOutputID string `json:"feedbackOutputId"`
+	MaxIterations    int    `json:"maxIterations"`
 }
