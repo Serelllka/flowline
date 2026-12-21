@@ -436,7 +436,7 @@ func RenameOutput(p *model.Pipeline, nodeID, outputID, newName string) error {
 			candidate.Nodes[i].Prompt, _ = rewriteText(n.Prompt)
 		}
 		if n.ExecutionType() == "condition" && n.InputJSON != nil {
-			updated, err := rewriteText(*n.InputJSON)
+			updated, err := rewriteCondition(n, rewriteText)
 			if err != nil {
 				return err
 			}

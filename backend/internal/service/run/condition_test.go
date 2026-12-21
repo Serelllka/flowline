@@ -246,3 +246,24 @@ func TestConditionRepeatWithoutExitProcessesLateBranchSkips(t *testing.T) {
 		}
 	}
 }
+
+func TestConditionComparesRealCMDOutput(t *testing.T) {
+	engine, store, repo, p := engineFixture(t)
+	p.Nodes = []model.Node{
+		commandNode("source", "echo OK"),
+		conditionNode("choice", `{"source":"{{source.stdout}}","operator":"eq","value":"OK"}`),
+		commandNode("yes", "echo passed"),
+		commandNode("no", "exit 1"),
+	}
+	p.Edges = []model.Edge{{From: "source", To: "choice"}, {From: "choice", To: "yes", Branch: "yes"}, {From: "choice", To: "no", Branch: "no"}}
+	started := startPipeline(t, engine, store, repo, p)
+	result := waitRun(t, engine, started.ID)
+	if result.Status != "success" || result.Nodes["choice"].Branch != "yes" || result.Nodes["yes"].Status != "success" || result.Nodes["no"].Status != "skipped" {
+		t.Fatalf("unexpected routing: %+v", result)
+	}
+
+	saved, err := store.Run(started.ID)
+	if err != nil || !strings.Contains(string(saved.Nodes["choice"].InputJSON), `"OK\n"`) || *saved.Snapshot.Nodes[1].InputJSON != *p.Nodes[1].InputJSON {
+		t.Fatalf("unexpected history: %+v, %v", saved, err)
+	}
+}

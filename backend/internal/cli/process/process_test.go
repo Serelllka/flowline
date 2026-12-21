@@ -151,3 +151,12 @@ func TestRunProcessStreamsBoundsStderr(t *testing.T) {
 		t.Fatalf("stderr limit: stdout=%q stderr bytes=%d err=%v", stdout, len(stderr), err)
 	}
 }
+
+func TestRedactAuthorizationHeaders(t *testing.T) {
+	for _, header := range []string{"Authorization: Basic", "Authorization: Token", "Authorization: [REDACTED]", "X-API-Key:", "Cookie: session="} {
+		got := Redact(header + " private-sentinel\nnext line")
+		if strings.Contains(got, "private-sentinel") || !strings.Contains(got, "next line") {
+			t.Errorf("incomplete header masking: %s", got)
+		}
+	}
+}

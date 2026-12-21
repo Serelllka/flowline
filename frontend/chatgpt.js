@@ -125,7 +125,8 @@
           const completed = status?.pending && result.connected && !result.pending;
           status = result;
           if (!status.pending) url = '';
-          onStatus(status,completed);
+          await onStatus(status,completed);
+          if (!valid()) return;
         }
         if (status.pending) timer = setTimeout(() => request(),1500);
       } catch (failure) {
@@ -138,7 +139,7 @@
     return {request,stop,render};
   }
 
-  function accountHTML({status,busy,error,url},hasProfile,saved) {
+  function accountHTML({status,busy,error,url}) {
     const label = status?.pending ? 'Ожидание входа…' : status?.connected ? status.email || 'Подключён' : status?.signedIn ? status.email || 'Нет доступа к подписке' : status ? 'Не подключён' : error ? 'Нет данных' : 'Проверка…';
     const button = (action,text) => `<button class="button secondary" type="button" data-chatgpt-action="${action}" ${busy ? 'disabled' : ''}>${text}</button>`;
     const actions = [];
@@ -146,8 +147,6 @@
       actions.push(button('disconnect','Отменить вход'));
     } else if (status) {
       if (!status.connected) actions.push(button('connect',status.signedIn ? 'Разрешить доступ' : 'Продолжить с ChatGPT'));
-      else if (!hasProfile) actions.push(button('add','Добавить профиль'));
-      else if (!saved) actions.push(button('save','Сохранить профили'));
       if (status.connected || status.signedIn) actions.push(button('disconnect','Отключить'));
     }
     return `<div class="chatgpt-account-row"><div><strong>ChatGPT</strong><span role="status">${escape(label)}</span></div>

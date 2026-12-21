@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 // Load the declarations without browser event wiring; render the real forms.
 function app() {
   const source = fs.readFileSync(`${__dirname}/app.js`, 'utf8');
-  const context = vm.createContext({FlowlineGraph:require('./graph.js'), crypto, icon:() => ''});
+  const context = vm.createContext({FlowlineGraph:require('./graph.js'), FlowlineLoops:require('./loops.js'), crypto, icon:() => ''});
   vm.runInContext(source.slice(0,source.indexOf("\n$$('[data-icon]')")),context);
   vm.runInContext("pipelines = [makePipeline()]; activeId = pipelines[0].id;",context);
   return code => vm.runInContext(code,context);
@@ -30,31 +30,34 @@ test('palette has AI, CMD, condition and Text types with execution-specific defa
   assert.ok(text.outputs[0].id);
   for (const key of ['executor','prompt','command','inputJson','promptSource']) assert(!Object.hasOwn(text,key),key);
 });
-test('Text inspector contains only text, name and one output, with literal content escaped', () => {
+test('Text body contains literal text and one output without repeating the header name', () => {
   const run = app();
   const html = run(`renderNodeForm({...makeNode('text',0,0),text:${JSON.stringify('  {{literal}} </textarea><script>example</script>\n')}})`);
   assert.match(html,/id="node-text"/);
-  assert.match(html,/id="node-name"/);
+  assert.doesNotMatch(html,/id="node-name"/);
   assert.equal((html.match(/data-output-name=/g) || []).length,1);
   assert.match(html,/\{\{literal\}\} &lt;\/textarea&gt;&lt;script&gt;example&lt;\/script&gt;/);
   assert.doesNotMatch(html,/id="(?:node-executor|node-prompt|node-command|node-input-json|add-input|add-output)"|data-remove-output=|<script>/);
 });
 test('bound AI prompt displays its stable source and follows output renaming', () => {
   const run = app();
-  run(`sourceNode = {...makeNode('text',0,0),id:'source',name:'Instructions <script>'};
+  run(`sourceNode = {...makeNode('text',0,0),id:'source',name:'Instructions <script>',text:'Use <code> & {{literal}}'};
     aiNode = {...makeNode('ai',300,0),id:'ai',prompt:'Local fallback',promptSource:{nodeId:'source',outputId:sourceNode.outputs[0].id}};
     draft().nodes = [sourceNode,aiNode]; draft().edges = [{from:'source',to:'ai'}];`);
   let html = run('renderNodeForm(aiNode)');
   assert.match(html,/id="disconnect-prompt"/);
   assert.match(html,/Instructions &lt;script&gt;/);
-  assert.doesNotMatch(html,/id="node-prompt"|<script>/);
+  assert.match(html,/Показать инструкции[\s\S]*Use &lt;code&gt; &amp; \{\{literal\}\}/);
+  assert.doesNotMatch(html,/id="node-prompt"|<script>|Local fallback/);
   run("sourceNode.outputs[0].name = 'instructions';");
   html = run('renderPromptField(aiNode,[])');
   assert.match(html,/instructions/);
   assert.equal(run('aiNode.promptSource.outputId === sourceNode.outputs[0].id'),true);
   assert.equal(run('aiNode.prompt'),'Local fallback');
   run("sourceNode.outputs = [];");
-  assert.match(run('renderPromptField(aiNode,[])'),/недоступен/);
+  const missing = run('renderPromptField(aiNode,[])');
+  assert.match(missing,/недоступен/);
+  assert.doesNotMatch(missing,/Показать инструкции|Local fallback/);
 });
 test('AI and CMD inspectors expose only their relevant execution fields', () => {
   const run = app();
@@ -62,12 +65,35 @@ test('AI and CMD inspectors expose only their relevant execution fields', () => 
   assert.match(cmd,/id="node-command"/);
   assert.match(cmd,/id="node-input-json"/);
   assert.match(cmd,/data-output-source=/);
+  assert.match(cmd,/Результаты[\s\S]*stdout, stderr, exitCode[\s\S]*Дополнительно/);
   assert.match(cmd,/stdin/);
   assert.doesNotMatch(cmd,/id="node-executor"|id="node-prompt"/);
   const ai = run("renderNodeForm(makeNode('ai',0,0))");
   assert.match(ai,/id="node-executor"/);
   assert.match(ai,/id="node-prompt"/);
   assert.doesNotMatch(ai,/id="node-command"|data-output-source=/);
+});
+
+test('suggested tokens identify a source just once, keep aliases and restrict loop data to its body', () => {
+  const run = app();
+  run(`const text={...makeNode('text',0,0),id:'task',name:'Описание задачи'};
+    const ai={...makeNode('ai',0,0),id:'dev',prompt:'{{text}} {{task.text}}'};
+    const end={...makeNode('condition',0,0),id:'check'};
+    const outside={...makeNode('ai',0,0),id:'out'};
+    draft().nodes=[text,ai,end,outside]; draft().edges=[{from:text.id,to:ai.id},{from:ai.id,to:end.id},{from:end.id,to:outside.id}];`);
+  const before=run('JSON.stringify(draft())');
+  const html=run('renderNodeForm(ai)');
+  assert.match(html,/data-token="task.text"/);
+  assert.doesNotMatch(html,/data-token="(?:text|loop_iteration|loop_feedback)"/);
+  assert.equal(run('JSON.stringify(draft())'),before);
+  run("draft().edges.push({from:'check',to:'dev',loop:true,branch:'no'})");
+  assert.match(run('renderNodeForm(ai)'),/data-token="loop_feedback"/);
+  assert.doesNotMatch(run('renderNodeForm(outside)'),/data-token="loop_iteration"/);
+  run("ai.inputs={taskText:{nodeId:text.id,outputId:text.outputs[0].id}}; draft().edges=[];");
+  const missing=run('renderNodeForm(ai)');
+  assert.match(missing,/data-remove-input="taskText"/);
+  assert.doesNotMatch(missing,/id="input-alias"/);
+  assert.match(missing,/data-config-section="advanced" open data-config-error/);
 });
 test('legacy form rendering preserves absence of JSON field; history escapes code and has no editable fields', () => {
   const run = app();

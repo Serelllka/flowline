@@ -29,17 +29,37 @@ func New(store *sqlite.Store, engine *run.Engine) http.HandlerFunc {
 			return
 		}
 
-		templates, err := store.Templates()
-		if err != nil {
-			httpjson.Error(w, 500, err)
-			return
+		result := map[string]any{
+			"repositories": repositories, "pipelinePreconditions": true,
+			"publication": map[string]any{"enabled": true, "detail": "Локальный пакет: diff, описание PR, проверки и релизные заметки. Без push, изменения PR, merge и релиза."},
 		}
-
-		var runList any = response.Runs(runs)
 		if r.URL.Query().Get("runView") == "summary" {
-			runList = response.Summaries(runs)
+			result["runs"] = response.Summaries(runs)
+		} else {
+			result["runs"] = response.Runs(runs)
 		}
 
-		httpjson.Write(w, 200, map[string]any{"repositories": repositories, "pipelines": pipelines, "templates": templates, "runs": runList, "executors": engine.ExecutorInfos(), "publication": map[string]any{"enabled": true, "detail": "Локальный пакет: diff, описание PR, проверки и релизные заметки. Без push, изменения PR, merge и релиза."}})
+		executors := engine.ExecutorInfos()
+		if r.URL.Query().Get("pipelineView") == "summary" {
+			summaries := make([]map[string]string, len(pipelines))
+			for i, p := range pipelines {
+				summaries[i] = map[string]string{"id": p.ID, "name": p.Name, "description": p.Description, "updatedAt": p.UpdatedAt}
+			}
+			result["pipelines"] = summaries
+			for i := range executors {
+				executors[i].Detail = ""
+			}
+		} else {
+			templates, err := store.Templates()
+			if err != nil {
+				httpjson.Error(w, 500, err)
+				return
+			}
+			result["pipelines"] = pipelines
+			result["templates"] = templates
+		}
+		result["executors"] = executors
+
+		httpjson.Write(w, 200, result)
 	}
 }

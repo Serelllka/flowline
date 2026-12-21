@@ -12,6 +12,7 @@ type TemplateOutput struct {
 	Key    string `json:"key,omitempty"`
 	Name   string `json:"name"`
 	Source string `json:"source,omitempty"`
+	Format string `json:"format,omitempty"`
 }
 
 type TemplateArtifactDeclaration struct {
@@ -102,7 +103,7 @@ func NormalizeBlockTemplate(template BlockTemplate) (BlockTemplate, error) {
 			return BlockTemplate{}, fmt.Errorf("некорректное, зарезервированное или повторяющееся имя выхода %q", output.Name)
 		}
 
-		source := Output{Name: output.Name, Source: output.Source}
+		source := Output{Name: output.Name, Source: output.Source, Format: output.Format}
 		if !node.ValidOutputSource(source) {
 			return BlockTemplate{}, fmt.Errorf("некорректный источник выхода %q", output.Name)
 		}

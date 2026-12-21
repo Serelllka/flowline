@@ -291,6 +291,13 @@ func (s *Store) Repository(id string) (model.Repository, error) {
 }
 
 func (s *Store) SavePipeline(p model.Pipeline) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.savePipeline(p)
+}
+
+func (s *Store) savePipeline(p model.Pipeline) error {
 	if err := model.ValidateDraft(p); err != nil {
 		return err
 	}
@@ -298,9 +305,6 @@ func (s *Store) SavePipeline(p model.Pipeline) error {
 	if err != nil {
 		return err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	return s.exec(`INSERT INTO pipelines(id, name, updated_at, payload) VALUES (?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at, payload=excluded.payload`, p.ID, p.Name, p.UpdatedAt, string(payload))

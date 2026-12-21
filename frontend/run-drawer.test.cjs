@@ -37,8 +37,9 @@ test('Input supports object JSON and legacy named inputs', () => {
 test('Text Input displays the literal snapshot text with whitespace and HTML escaping', () => {
   const literal = '  {{branch}}\n<script>example</script>\n';
   const html = drawer.tabContent({id:'text',type:'text',text:literal},{inputs:{branch:'must-not-substitute'},inputJson:{data:'unused'}},run,'input');
-  assert.equal(html,'<pre>  {{branch}}\n&lt;script&gt;example&lt;/script&gt;\n</pre>');
-  assert.equal(drawer.tabContent({type:'text',text:''},{},run,'input'),'<pre></pre>');
+  assert.match(html,/Входов нет/);
+  assert.equal(html.slice(html.indexOf('<pre>')),'<pre>  {{branch}}\n&lt;script&gt;example&lt;/script&gt;\n</pre>');
+  assert.match(drawer.tabContent({type:'text',text:''},{},run,'input'),/Входов нет/);
 });
 
 test('Output displays named results without replacing them with execution logs', () => {
@@ -61,12 +62,25 @@ test('terminal CMD Logs keep stdout separate and retain stderr diagnostics', () 
   },run,'logs');
   assert.match(html,/stdout-only &lt;b&gt;/);
   assert.match(html,/stderr-only &lt;script&gt;/);
+  assert.match(html,/<details class="result-section"><summary>stderr<\/summary>/);
   assert.doesNotMatch(html,/<script|<b>|mixed-log-must-not-replace-stdout|output-only/);
 
   for (const status of ['success','error','cancelled','interrupted','skipped']) {
     const empty = drawer.tabContent(cmd,{status,stdout:'',logs:'stderr-in-mixed-log'},run,'logs');
     assert.doesNotMatch(empty,/stderr-in-mixed-log/,status);
   }
+});
+
+test('successful CMD with only stderr shows the unittest report immediately and retains exit 0', () => {
+  const f = controls(), run = exampleRun();
+  run.nodes.cmd = {status:'success',exitCode:0,stdout:'',stderr:'Ran 17 tests <suite>\nOK\n'};
+  f.component.update(run);
+  f.click(f.nodeButton('cmd'));
+  f.click(f.tabs.find(button => button.dataset.runTab === 'logs'));
+  const html = f.parts.get('.run-output').innerHTML;
+  assert.match(html,/exit 0/);
+  assert.match(html,/stderr[\s\S]*Ran 17 tests &lt;suite&gt;\nOK/);
+  assert.doesNotMatch(html,/stdout пуст|<details|<suite>/);
 });
 
 test('running CMD and AI Logs show the current executor journal', () => {
@@ -90,7 +104,7 @@ test('drawer resize remains usable without escaping the available editor height'
 
 // A bounded control fixture, not a browser/layout emulator. It reads the actual
 // rendered button attributes and dispatches the component's real handlers.
-function controls() {
+function controls(onContinue) {
   const document = {activeElement:null};
   const selections = [], cancellations = [];
   let closes = 0;
@@ -139,7 +153,7 @@ function controls() {
     statusChip:status => `<span>${status}</span>`,
     statusNames:{success:'Успешно',running:'Выполнение',waiting:'Ожидание',error:'Ошибка'},
     formatTime:value => value || '',
-    onSelect:id => selections.push(id),onCancel:id => cancellations.push(id),onClose:() => closes++
+    onSelect:id => selections.push(id),onCancel:id => cancellations.push(id),onClose:() => closes++,onContinue
   });
   const event = values => ({preventDefault() {},...values});
   const click = target => root.onclick({target});
@@ -236,7 +250,7 @@ test('attempt selection resets for a different node or run and cannot redirect c
   chooseAttempt(f,1);
   f.component.update({...loopRun(),id:'other-run'});
   assert.equal(f.component.attempt,null);
-  assert.equal(f.component.nodeId,'cmd');
+  assert.equal(f.component.nodeId,'ai');
 });
 
 test('an archived failed attempt retains its own error', () => {
@@ -253,8 +267,9 @@ test('an archived failed attempt retains its own error', () => {
 test('selection, active tab, scroll and pointer resize survive live run updates', () => {
   const f = controls(), run = exampleRun();
   f.component.update(run);
-  assert.equal(f.component.nodeId,'cmd');
+  assert.equal(f.component.nodeId,'ai');
   assert.equal(f.component.tab,'output');
+  f.click(f.nodeButton('cmd'));
   f.click(f.nodeButton('ai'));
   f.click(f.tabs.find(button => button.dataset.runTab === 'logs'));
   const output = f.parts.get('.run-output'), handle = f.parts.get('.run-resize');
@@ -281,7 +296,7 @@ test('selection, active tab, scroll and pointer resize survive live run updates'
 
   const next = exampleRun(); next.id = 'another-run';
   f.component.update(next);
-  assert.equal(f.component.nodeId,'cmd');
+  assert.equal(f.component.nodeId,'ai');
   assert.equal(f.component.tab,'output');
   assert.equal(output.scrollTop,0);
 });
@@ -291,10 +306,11 @@ test('tabs and resize handle work from the keyboard and stay within the editor',
   const outputTab = f.tabs.find(button => button.dataset.runTab === 'output');
   f.root.onkeydown(f.event({target:outputTab,key:'ArrowRight'}));
   assert.equal(f.component.tab,'logs');
-  assert.equal(f.tabs[2].attributes['aria-selected'],'true');
-  assert.equal(f.tabs[2].tabIndex,0);
-  assert.equal(f.tabs[1].tabIndex,-1);
-  assert.equal(f.root.ownerDocument.activeElement,f.tabs[2]);
+  const logs = f.tabs.find(button => button.dataset.runTab === 'logs');
+  assert.equal(logs.attributes['aria-selected'],'true');
+  assert.equal(logs.tabIndex,0);
+  assert.equal(outputTab.tabIndex,-1);
+  assert.equal(f.root.ownerDocument.activeElement,logs);
   assert.equal(f.parts.get('.run-output').attributes['aria-labelledby'],'run-tab-logs');
 
   const handle = f.parts.get('.run-resize');
@@ -378,4 +394,231 @@ test('ChatGPT usage management link belongs only to the paused attempt', () => {
   assert.match(output.innerHTML,/href="https:\/\/chatgpt\.com\/settings\/usage"/);
   chooseAttempt(ui,1);
   assert.doesNotMatch(output.innerHTML,/chatgpt\.com/);
+});
+
+test('opening a failed run reveals its failing node and keeps manual selection until reopening', () => {
+  const ui = controls(), run = exampleRun();
+  run.status = 'error';
+  run.nodes.ai = {status:'error',error:'Review failed <script>'};
+  ui.component.update(run);
+  assert.equal(ui.component.nodeId,'ai');
+  assert.match(ui.parts.get('.run-output').innerHTML,/Review failed &lt;script&gt;/);
+  assert.equal(ui.nodeButton('ai').attributes['aria-pressed'],'true');
+  ui.click(ui.nodeButton('cmd'));
+  ui.component.update(structuredClone(run));
+  assert.equal(ui.component.nodeId,'cmd');
+  ui.component.update(run,true,true);
+  assert.equal(ui.component.nodeId,'ai');
+});
+
+test('history scopes runs by stable pipeline ID and keeps run identities inside details', () => {
+  const scope = vm.createContext({rows:[
+    {pipelineId:'first',pipelineName:'<Old name>',id:'one',createdAt:'2026-01-03',status:'success'},
+    {pipelineId:'second',pipelineName:'New name',id:'two',createdAt:'2026-01-01',status:'success'},
+    {pipelineId:'first',pipelineName:'New name',id:'three',parentRunId:'one',createdAt:'2026-01-02',status:'error'}
+  ],icon:()=>''});
+  vm.runInContext(source.slice(0,source.indexOf("\n$$('[data-icon]')")),scope);
+  vm.runInContext('runs=rows',scope);
+  assert.equal(vm.runInContext("historyRuns('first').map(r=>r.id).join()",scope),'one,three');
+  assert.equal(vm.runInContext("historyRuns('missing').length",scope),0);
+  assert.equal(vm.runInContext("historyRuns('').length",scope),3);
+  assert.match(vm.runInContext("historyRow(rows[0],new Set())",scope),/<summary>&lt;Old name&gt;<\/summary>/);
+  const html = vm.runInContext("historyRow(rows[2],new Set(['three']))",scope);
+  assert.match(html,/<details data-history-id="three" open>[\s\S]*ID · three[\s\S]*<\/details>/);
+  assert.match(html,/data-run-detail="one">Исходный запуск/);
+  assert.match(html,/data-compare-run="three"/);
+});
+
+test('successful run selects the terminal step by edges and respects a manual selection', () => {
+  const ui = controls(), run = exampleRun();
+  run.snapshot.nodes = ['start','report','check','lint'].map(id => ({...cmd,id,name:id}));
+  run.snapshot.edges = [
+    {from:'start',to:'check'}, {from:'start',to:'lint'}, {from:'check',to:'report'}, {from:'lint',to:'report'},
+    {from:'report',to:'start',loop:true}
+  ];
+  run.nodes = Object.fromEntries(run.snapshot.nodes.map(({id}) => [id,{status:'success'}]));
+  run.status = 'success';
+  ui.component.update(run);
+  assert.equal(ui.component.nodeId,'report');
+  ui.click(ui.nodeButton('lint'));
+  ui.component.update(structuredClone(run));
+  assert.equal(ui.component.nodeId,'lint');
+  ui.component.update({...run,status:'running',id:'live',nodes:{...run.nodes,start:{status:'running'}}});
+  assert.equal(ui.component.nodeId,'start');
+  ui.component.update({...run,id:'live'});
+  assert.equal(ui.component.nodeId,'report');
+  ui.component.update({...run,id:'failed',status:'error',nodes:{...run.nodes,check:{status:'error'}}});
+  assert.equal(ui.component.nodeId,'check');
+});
+
+test('named JSON strings have a precise formatted preview and escaped raw value only in Output', () => {
+  const raw = '  {"n":9007199254740993,"large":1e400,"text":"<script>"}\n';
+  const result = {status:'success',outputs:{'<report>':raw,items:'\n[1,2]\r\n',other:'{broken'},stdout:raw,inputJsonText:'{"x":"[1,2]"}'};
+  const before = structuredClone(result);
+  const html = drawer.tabContent(cmd,result,run,'output');
+  assert.match(html,/&lt;report&gt;/);
+  assert.match(html,/\{\n  &quot;n&quot;: 9007199254740993,\n  &quot;large&quot;: 1e400/);
+  assert.match(html,/\[\n  1,\n  2\n\]/);
+  assert.ok(html.includes('<span>\n[1,2]&#13;\n</span>'));
+  assert.match(html,/\{broken/);
+  assert.doesNotMatch(html,/<script>|<report>|9007199254740992/);
+  assert.ok(html.includes(raw.replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')));
+  assert.equal(drawer.tabContent(cmd,result,run,'logs'),'<pre>'+raw.replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</pre>');
+  assert.match(drawer.tabContent(cmd,result,run,'input'),/&quot;\[1,2\]&quot;/);
+  assert.deepEqual(result,before);
+});
+
+test('WaitDelay retains the error, original diagnostics and logs without blaming another step', () => {
+  const ui = controls(), run = exampleRun();
+  run.status = 'error';
+  run.error = 'process failed (exit 0): exec: WaitDelay expired before I/O complete <script>';
+  run.nodes.cmd = {status:'error',iteration:3,error:run.error,exitCode:0,stdout:'partial'};
+  run.nodes.ai = {status:'success',exitCode:0};
+  ui.component.update(run);
+  const output = ui.parts.get('.run-output');
+  assert.match(output.innerHTML,/Ошибка · попытка 3<\/span>/);
+  assert.match(output.innerHTML,/кодом 0/);
+  assert.match(output.innerHTML,/неполным/);
+  assert.match(output.innerHTML,/<details[^>]*><summary>Технические подробности<\/summary><pre>process failed \(exit 0\): exec: WaitDelay expired before I\/O complete &lt;script&gt;<\/pre>/);
+  ui.click(ui.tabs.find(button => button.dataset.runTab === 'logs'));
+  assert.match(output.innerHTML,/<pre>partial<\/pre>/);
+  ui.component.selectNode('ai');
+  assert.doesNotMatch(output.innerHTML,/WaitDelay|неполным/);
+  assert.match(output.innerHTML,/Успешно · exit 0/);
+});
+
+test('paused run continues at the ready step using the pause checkpoint and keeps explicit choices', () => {
+  const calls = [], ui = controls((run,id,result) => calls.push([id,result.inputCheckpointId || run.checkpointId]));
+  const run = exampleRun();
+  run.snapshot.nodes[1] = {...cmd,id:'next',name:'Next'};
+  run.snapshot.edges = [{from:'cmd',to:'next'}];
+  run.status = 'paused';
+  run.checkpointId = 'pause';
+  run.nodes = {cmd:{status:'success',inputCheckpointId:'before'},next:{status:'waiting'}};
+  ui.component.update(run);
+  assert.equal(ui.component.nodeId,'next');
+  assert.match(ui.parts.get('.run-header').innerHTML,/data-run-continue/);
+  assert.deepEqual(calls,[]);
+  ui.click({dataset:{},hasAttribute:name => name === 'data-run-continue',closest() { return this; }});
+  assert.deepEqual(calls,[['next','pause']]);
+  const live = {...run,id:'live',status:'running',nodes:{cmd:{status:'running'},next:{status:'waiting'}}};
+  ui.component.update(live);
+  assert.equal(ui.component.nodeId,'cmd');
+  ui.component.update({...run,id:'live'});
+  assert.equal(ui.component.nodeId,'next');
+  ui.component.update(live);
+  ui.click(ui.nodeButton('cmd'));
+  ui.component.update({...run,id:'live'});
+  assert.equal(ui.component.nodeId,'cmd');
+  ui.component.update({...run,id:'live',status:'success',nodes:{cmd:{status:'success'},next:{status:'success'}}});
+  assert.equal(ui.component.nodeId,'cmd');
+});
+
+test('paused selection ignores waiting steps behind an unfinished dependency or unselected branch', () => {
+  const ui = controls(), run = exampleRun();
+  run.status = 'paused';
+  run.snapshot.nodes = ['condition','join','wrong','right'].map(id => ({...cmd,id,name:id}));
+  run.snapshot.nodes[0].type = 'condition';
+  run.snapshot.edges = [
+    {from:'condition',to:'wrong',branch:'no'}, {from:'condition',to:'right',branch:'yes'},
+    {from:'condition',to:'join'}, {from:'right',to:'join'}
+  ];
+  run.nodes = {condition:{status:'success',branch:'yes'},join:{status:'waiting'},wrong:{status:'waiting'},right:{status:'waiting'}};
+  ui.component.update(run);
+  assert.equal(ui.component.nodeId,'right');
+  run.nodes.join.status = 'error';
+  ui.component.update(run);
+  assert.equal(ui.component.nodeId,'join');
+});
+
+test('pause can resume at a join with a skipped branch, but not a pending repeat or a failed dependency', () => {
+  const ui = controls(), run = exampleRun();
+  run.status = 'paused';
+  run.snapshot.nodes = ['done','other','gate','join','independent'].map(id => ({...cmd,id,name:id}));
+  run.snapshot.edges = [
+    {from:'done',to:'join'}, {from:'other',to:'join'}, {from:'gate',to:'join',branch:'yes'},
+    {from:'gate',to:'done',loop:true,branch:'no'}
+  ];
+  run.nodes = {done:{status:'success'},other:{status:'skipped',skipReason:'branch'},gate:{status:'success',branch:'yes'},
+    join:{status:'waiting'},independent:{status:'waiting'}};
+  ui.component.update(run);
+  assert.equal(ui.component.nodeId,'join');
+  run.nodes.other.skipReason='dependency';
+  ui.component.update(run);
+  assert.equal(ui.component.nodeId,'independent');
+  run.nodes.other.skipReason='branch';
+  run.nodes.gate.branch='no';
+  ui.component.update(run);
+  assert.equal(ui.component.nodeId,'independent');
+});
+
+test('only the guardian diagnostic explains a CMD exit 125 and preserves raw stderr', () => {
+  const ui = controls(), run = exampleRun();
+  const marker = 'process exited while descendants were still running';
+  run.status = 'error';
+  run.nodes = {cmd:{status:'error',exitCode:125,error:'process failed (exit 125)',stderr:'<script>\n'+marker+'\n'}};
+  ui.component.update(run);
+  const output = ui.parts.get('.run-output');
+  assert.match(output.innerHTML,/Ошибка · exit 125/);
+  assert.match(output.innerHTML,/дочерние процессы/);
+  assert.match(output.innerHTML,/Технические подробности/);
+  assert.match(output.innerHTML,/process failed \(exit 125\)/);
+  assert.ok(output.innerHTML.includes(marker));
+  assert.doesNotMatch(output.innerHTML,/<script>/);
+  ui.click(ui.tabs.find(button => button.dataset.runTab === 'logs'));
+  assert.ok(output.innerHTML.includes('stderr</strong><pre>&lt;script&gt;\n'+marker));
+  assert.doesNotMatch(output.innerHTML,/stdout пуст|<script>/);
+  run.nodes.cmd.stderr = 'application error';
+  ui.component.update(run);
+  assert.doesNotMatch(output.innerHTML,/дочерние процессы/);
+  assert.match(output.innerHTML,/process failed \(exit 125\)/);
+  run.nodes.cmd.stderr = 'application message: '+marker;
+  ui.component.update(run);
+  assert.doesNotMatch(output.innerHTML,/дочерние процессы/);
+  run.nodes.cmd.stderr = marker;
+  run.nodes.cmd.exitCode = 1;
+  ui.component.update(run);
+  assert.doesNotMatch(output.innerHTML,/дочерние процессы/);
+});
+
+test('snapshot settings show the saved block independently of attempted inputs', () => {
+  const ui = controls(), run = loopRun();
+  run.snapshot.nodes[1].prompt = '<saved> {{branch}}';
+  run.nodes.ai.prompt = 'substituted';
+  ui.component.update(run);
+  ui.component.selectNode('ai');
+  assert.deepEqual(ui.tabs.map(button => button.dataset.runTab),['settings','input','output','logs']);
+  ui.component.selectTab('settings');
+  const output = ui.parts.get('.run-output');
+  assert.match(output.innerHTML,/&lt;saved&gt; \{\{branch\}\}/);
+  assert.doesNotMatch(output.innerHTML,/substituted|<saved>|<textarea|<input/);
+  ui.component.selectTab('input');
+  assert.match(output.innerHTML,/substituted/);
+  assert.doesNotMatch(output.innerHTML,/&lt;saved&gt;/);
+  chooseAttempt(ui,1);
+  ui.component.selectTab('settings');
+  ui.component.selectTab('logs');
+  assert.match(output.innerHTML,/first log/);
+  assert.doesNotMatch(output.innerHTML,/current log/);
+});
+
+test('attempt status distinguishes a successful executor from a negative review', () => {
+  const ui = controls(), run = loopRun();
+  run.snapshot.nodes[1].outputs = [{id:'choice',name:'verdict'}];
+  run.snapshot.loop = {endNodeId:'ai',verdictOutputId:'choice'};
+  run.nodes.ai.outputs.verdict = 'OK';
+  ui.component.update(run);
+  ui.component.selectNode('ai');
+  const output = ui.parts.get('.run-output');
+  assert.match(output.innerHTML,/Вердикт · OK/);
+  chooseAttempt(ui,1);
+  assert.match(output.innerHTML,/Вердикт · REWORK/);
+  assert.match(output.innerHTML,/Выполнение · Успешно/);
+  assert.match(output.innerHTML,/1 · REWORK/);
+  delete run.snapshot.loop;
+  run.snapshot.nodes[1].checkPolicy = {decisionOutputId:'choice'};
+  run.attempts.ai[0].outputs.verdict = '{"result":false}';
+  ui.component.update(run);
+  assert.match(output.innerHTML,/Вердикт · result = false/);
+  assert.doesNotMatch(output.innerHTML,/REWORK/);
 });

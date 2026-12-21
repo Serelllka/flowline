@@ -49,6 +49,65 @@ func conditionInput(n model.Node) (map[string]json.RawMessage, string, error) {
 	return object, "", nil
 }
 
+type stringComparison struct {
+	Source   string `json:"source"`
+	Operator string `json:"operator"`
+	Value    string `json:"value"`
+	token    string
+}
+
+func comparison(object map[string]json.RawMessage) (*stringComparison, error) {
+	if object["result"] != nil || object["operator"] == nil {
+		return nil, nil
+	}
+
+	var c stringComparison
+	if len(object) != 3 || json.Unmarshal(object["operator"], &c.Operator) != nil || (c.Operator != "eq" && c.Operator != "ne") {
+		return nil, fmt.Errorf("укажите source, operator (eq или ne) и value")
+	}
+
+	if err := json.Unmarshal(object["source"], &c.Source); err != nil {
+		return nil, fmt.Errorf("source должен быть ссылкой на результат")
+	}
+	token, ok := exactReference(c.Source)
+	if !ok {
+		return nil, fmt.Errorf("source должен быть ссылкой на результат")
+	}
+	c.token = token
+
+	if json.Unmarshal(object["value"], &c.Value) != nil || string(object["value"]) == "null" {
+		return nil, fmt.Errorf("value должно быть строкой")
+	}
+
+	return &c, nil
+}
+
+// Only source is a reference. A comparison value can contain literal braces.
+func rewriteCondition(n model.Node, rewrite func(string) (string, error)) (string, error) {
+	object, _, err := conditionInput(n)
+	if err != nil {
+		return rewrite(*n.InputJSON)
+	}
+
+	c, err := comparison(object)
+	if err != nil {
+		return "", fmt.Errorf("условие %q: %w", n.ID, err)
+	}
+	if c == nil {
+		return rewrite(*n.InputJSON)
+	}
+
+	source, err := rewrite(c.Source)
+	if err != nil || source == c.Source {
+		return *n.InputJSON, err
+	}
+
+	c.Source = source
+	encoded, err := json.MarshalIndent(c, "", "  ")
+
+	return string(encoded), err
+}
+
 func conditionTokens(n model.Node) ([]string, error) {
 	object, token, err := conditionInput(n)
 	if err != nil {
@@ -56,6 +115,14 @@ func conditionTokens(n model.Node) ([]string, error) {
 	}
 	if token != "" {
 		return []string{token}, nil
+	}
+
+	c, err := comparison(object)
+	if err != nil {
+		return nil, fmt.Errorf("условие %q: %w", n.ID, err)
+	}
+	if c != nil {
+		return []string{c.token}, nil
 	}
 
 	var value any
@@ -75,13 +142,36 @@ func conditionTokens(n model.Node) ([]string, error) {
 }
 
 // ResolveCondition preserves the resolved JSON object in history and chooses one
-// branch. A referenced result must itself be a JSON boolean; no coercion occurs.
+// branch. Only an explicit comparison accepts a raw string result.
 func ResolveCondition(n model.Node, inputs map[string]string) (json.RawMessage, string, error) {
 	object, token, err := conditionInput(n)
 	if err != nil {
 		return nil, "", err
 	}
-	if token != "" {
+
+	c, err := comparison(object)
+	if err != nil {
+		return nil, "", fmt.Errorf("условие %q: %w", n.ID, err)
+	}
+	if c != nil {
+		actual, exists := inputs[c.token]
+		if !exists {
+			return nil, "", fmt.Errorf("условие %q: отсутствующий вход {{%s}}", n.ID, c.token)
+		}
+
+		// Ignore a single line ending from a command such as echo, retaining the original in history.
+		line, crlf := strings.CutSuffix(actual, "\r\n")
+		if !crlf {
+			line = strings.TrimSuffix(actual, "\n")
+		}
+
+		matches := line == c.Value
+		if c.Operator == "ne" {
+			matches = !matches
+		}
+		object["source"], _ = json.Marshal(actual)
+		object["result"], _ = json.Marshal(matches)
+	} else if token != "" {
 		value, exists := inputs[token]
 		if !exists {
 			return nil, "", fmt.Errorf("условие %q: отсутствующий вход {{%s}}", n.ID, token)

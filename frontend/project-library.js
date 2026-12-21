@@ -16,25 +16,113 @@
   }
   function create({element,api,getRepositories,openModal,closeModal,modalHeader,getModal}) {
     let repositoryId='',revision=null,artifacts=[],generation=0;
+    const projects=new Map(), versionLabels=new Map();
+    const dirty = project => project.instructions !== project.base.instructions ||
+      JSON.stringify(project.artifacts) !== JSON.stringify(project.base.artifacts);
+    const hasUnsavedChanges = () => [...projects.values()].some(project => project.saving || dirty(project));
     const modal = () => getModal();
     const fail = error => { const target = modal().querySelector('[data-library-error]') || element.querySelector('[data-library-error]'); if(target) target.textContent=error.message; };
     const safely = handler => async event => { try { await handler(event); } catch(error) { fail(error); } };
     const heading = () => `<div class="templates-heading"><h1>Контекст и артефакты</h1><select class="select-input" data-project>${getRepositories().map(repo=>`<option value="${esc(repo.id)}" ${repo.id===repositoryId?'selected':''}>${esc(repo.name)}</option>`).join('')}</select></div><p class="form-error" data-library-error role="alert"></p>`;
     function render() {
-      element.innerHTML=heading()+(revision ? `<div class="project-layout"><form data-context-form><h2>Контекст проекта · v${revision.revision}</h2><label class="field-label" for="project-instructions">Инструкции</label><textarea class="input prompt-input" id="project-instructions">${esc(revision.instructions)}</textarea><div data-context-pins>${pins(revision.artifacts)}</div><button class="button secondary" type="button" data-context-add>+ Версия артефакта</button><button class="button primary" type="submit">Сохранить контекст</button></form><section><div class="templates-heading"><h2>Артефакты</h2><button class="button secondary" data-artifact-new>Создать</button></div>${artifacts.map(item=>`<button class="artifact-card" data-artifact="${esc(item.id)}"><strong>${esc(item.name)}</strong><small>${esc(item.kind)}</small></button>`).join('') || '<p>Артефактов пока нет.</p>'}</section></div>` : '<p>Добавьте репозиторий для работы с контекстом.</p>');
+      element.innerHTML=heading()+(revision ? `<div class="project-layout"><form data-context-form><h2>Контекст проекта · v${revision.base.revision}</h2><p data-context-status role="status"></p><label class="field-label" for="project-instructions">Инструкции</label><textarea class="input prompt-input" id="project-instructions">${esc(revision.instructions)}</textarea><div data-context-pins>${pins(revision.artifacts)}</div><div class="context-actions"><button class="button secondary" type="button" data-context-add>+ Версия артефакта</button><button class="button primary" type="submit" data-context-save>Сохранить контекст</button></div></form><section><div class="templates-heading"><h2>Артефакты</h2><button class="button secondary" data-artifact-new>Создать</button></div>${artifacts.map(item=>`<button class="artifact-card" data-artifact="${esc(item.id)}"><strong>${esc(item.name)}</strong><small>${esc(item.kind)}</small></button>`).join('') || '<p>Артефактов пока нет.</p>'}</section></div>` : repositoryId ? '' : '<p>Добавьте репозиторий для работы с контекстом.</p>');
       element.querySelector('[data-project]').onchange=e=>load(e.target.value);
       if(!revision)return;
-      element.querySelector('[data-context-form]').onsubmit=safely(async event=>{event.preventDefault(); const button=event.submitter; if(button)button.disabled=true; try {const current=generation,selected=revision;const saved=await api(`/repositories/${encodeURIComponent(repositoryId)}/project-context`,{method:'PUT',body:JSON.stringify({expectedRevision:selected.revision,instructions:element.querySelector('#project-instructions').value,artifacts:selected.artifacts})});if(current!==generation)return;revision=saved;render();} finally {if(button)button.disabled=false;}});
+      const input=element.querySelector('#project-instructions');
+      input.value=revision.instructions;
+      input.oninput=()=>{revision.instructions=input.value;updateStatus();};
+      element.querySelector('[data-context-form]').onsubmit=event=>{event.preventDefault();return saveContext();};
+      updateStatus();
       element.querySelector('[data-context-add]').onclick=safely(async()=>{revision.instructions=element.querySelector('#project-instructions').value; const selected=revision; await pickVersion(pin=>{if(revision!==selected)return;revision.instructions=element.querySelector('#project-instructions').value;revision.artifacts.push(pin);render();},{reservedNames:revision.artifacts.map(pin=>pin.name)});});
       element.querySelectorAll('[data-pin-remove]').forEach(button=>button.onclick=()=>{revision.instructions=element.querySelector('#project-instructions').value;revision.artifacts.splice(Number(button.dataset.pinRemove),1);render();});
       element.querySelector('[data-artifact-new]').onclick=()=>editArtifact();
       element.querySelectorAll('[data-artifact]').forEach(button=>button.onclick=safely(()=>history(button.dataset.artifact)));
     }
-    function pins(values=[]) {return values.map((pin,i)=>`<div class="input-binding"><span>${esc(pin.name)}<small>версия закреплена</small><details class="config-section"><summary>Метаданные</summary><code>${esc(pin.versionId)}</code></details></span><button type="button" class="icon-button" data-pin-remove="${i}" aria-label="Удалить версию">×</button></div>`).join('');}
+    function updateStatus() {
+      const changed=dirty(revision);
+      element.querySelector('[data-context-status]').textContent=revision.saving ? 'Сохранение…' :
+        changed ? 'Изменения не сохранены' : revision.base.revision ? 'Контекст сохранён' : '';
+      element.querySelector('[data-context-save]').disabled=revision.saving || !changed;
+      element.querySelector('[data-library-error]').textContent=revision.error || '';
+    }
+    async function saveContext() {
+      if(!revision || revision.saving)return false;
+      const selected=revision;
+      selected.instructions=element.querySelector('#project-instructions').value;
+      if(!dirty(selected))return false;
+      const {instructions,artifacts}=selected;
+      const body=JSON.stringify({expectedRevision:selected.base.revision,instructions,artifacts});
+      selected.saving=true;
+      selected.error='';
+      updateStatus();
+      try {
+        const saved=await api(`/repositories/${encodeURIComponent(repositoryId)}/project-context`,{method:'PUT',body});
+        selected.base={...saved,artifacts:saved.artifacts || []};
+        if(selected===revision)element.querySelector('[data-context-form] h2').textContent=`Контекст проекта · v${saved.revision}`;
+        return true;
+      } catch(error) {
+        selected.error=error.message;
+        return false;
+      } finally {
+        selected.saving=false;
+        if(selected===revision)updateStatus();
+      }
+    }
+    function pins(values=[]) {
+      return values.map((pin,i)=>{
+        const label=revision.labels.get(pin.versionId);
+        return `<div class="input-binding"><span>${esc(label?.name || pin.name)}<small>${label ? 'Версия '+esc(label.version) : 'версия закреплена'}</small><details class="config-section"><summary>Метаданные</summary><code>${esc(pin.versionId)}</code><p>Имя в данных блока · ${esc(pin.name)}</p></details></span><button type="button" class="icon-button" data-pin-remove="${i}" aria-label="Удалить версию">×</button></div>`;
+      }).join('');
+    }
+    function rememberVersions(project,artifact,versions) {
+      for(const version of versions)project.labels.set(version.id,{name:artifact.name,version:version.version});
+    }
+    function labelsFor(id) {
+      if (!versionLabels.has(id)) versionLabels.set(id,new Map());
+      return versionLabels.get(id);
+    }
+    async function pinLabels(id,pins,documents,active=()=>true) {
+      const labels=labelsFor(id);
+      const missing=new Set(pins.map(pin=>pin.versionId).filter(key=>key && !labels.has(key)));
+      if(!id || !missing.size)return labels;
+      // Bindings contain only version IDs. Check matching heads before older revisions.
+      const list=documents || await api(`/repositories/${encodeURIComponent(id)}/artifacts`);
+      const candidates=list.filter(item=>item.headVersionId).sort((a,b)=>Number(missing.has(b.headVersionId))-Number(missing.has(a.headVersionId)));
+      for(const item of candidates) {
+        if(!missing.size || !active())break;
+        try {
+          const versions=await api(`/artifacts/${encodeURIComponent(item.id)}/versions`);
+          if(!active())break;
+          rememberVersions({labels},item,versions);
+          for(const version of versions)missing.delete(version.id);
+        } catch { /* The binding remains accessible without metadata. */ }
+      }
+      return labels;
+    }
     async function load(id) {
-      const current=++generation;repositoryId=id || repositoryId || getRepositories()[0]?.id || '';revision=null;artifacts=[];render();if(!repositoryId)return;
+      const current=++generation;
+      repositoryId=id || repositoryId || getRepositories()[0]?.id || '';
+      const cached=projects.get(repositoryId);
+      revision=null;artifacts=[];render();
+      if(!repositoryId)return;
       element.querySelector('[data-library-error]').textContent='Загрузка…';
-      try {const data=await Promise.all([api(`/repositories/${encodeURIComponent(repositoryId)}/project-context`),api(`/repositories/${encodeURIComponent(repositoryId)}/artifacts`)]);if(current!==generation)return;[revision,artifacts]=data;revision.artifacts ||= [];render();}catch(error){if(current===generation)fail(error);}
+      const path='/repositories/'+encodeURIComponent(repositoryId);
+      try {
+        const [saved,documents]=await Promise.all([api(path+'/project-context'),api(path+'/artifacts')]);
+        if(current!==generation)return;
+        const base={...saved,instructions:saved.instructions || '',artifacts:saved.artifacts || []};
+        const keep=cached && (cached.saving || dirty(cached) || cached.base.revision>base.revision);
+        const project=keep ? cached : {base,instructions:base.instructions,artifacts:[...base.artifacts],labels:labelsFor(id || repositoryId)};
+        project.documents=artifacts=documents;
+        projects.set(repositoryId,project);
+        await pinLabels(repositoryId,project.artifacts,documents,()=>current===generation);
+        if(current!==generation)return;
+        revision=project;render();
+      } catch(error) {
+        if(current!==generation)return;
+        if(cached){revision=cached;artifacts=cached.documents;render();}
+        element.querySelector('[data-library-error]').textContent=error.message;
+      }
     }
     async function pickVersion(onSelect,options={}) {
       const projectGeneration=generation;
@@ -50,6 +138,7 @@
         try {
           const versions=selected?await api(`/artifacts/${encodeURIComponent(selected)}/versions`):[];
           if(token!==request || !active())return;
+          if(selected)rememberVersions(revision,artifacts.find(item=>item.id===selected),versions);
           versionField.innerHTML=`<option value="">${versions.length?'Выберите версию':'Нет версий'}</option>`+versions.map(v=>`<option value="${esc(v.id)}">${esc(versionLabel(v))}</option>`).join('');
           versionField.disabled=!versions.length;
         } catch(error) {if(token===request && active()){versionField.innerHTML='<option value="">Не удалось загрузить версии</option>';fail(error);}}
@@ -90,7 +179,7 @@
       } catch(failure) {if(active()){list.textContent='';error.textContent=failure.message;}}
     }
     function editArtifact(artifact,base) {
-      openModal(`${modalHeader(artifact?'Новая версия':'Создать артефакт')}<form data-artifact-form><p data-library-error class="form-error"></p>${artifact?`<h3>${esc(artifact.name)}</h3>`:'<label class="field-label">Название</label><input class="input" data-artifact-name required><label class="field-label">Формат</label><select class="select-input" data-artifact-kind><option value="text">Text</option><option value="markdown">Markdown</option><option value="json">JSON</option></select>'}<label class="field-label">Содержимое</label><textarea class="input prompt-input code-input" data-artifact-content>${esc(base?.content || '')}</textarea><button class="button primary" type="submit">Сохранить новую версию</button></form>`);
+      openModal(`${modalHeader(artifact?'Новая версия':'Создать артефакт')}<form data-artifact-form><p data-library-error class="form-error"></p>${artifact?`<h3>${esc(artifact.name)}</h3>`:'<label class="field-label" for="artifact-name">Название</label><input class="input" id="artifact-name" data-artifact-name required><label class="field-label" for="artifact-kind">Формат</label><select class="select-input" id="artifact-kind" data-artifact-kind><option value="text">Text</option><option value="markdown">Markdown</option><option value="json">JSON</option></select>'}<label class="field-label" for="artifact-content">Содержимое</label><textarea class="input prompt-input code-input" id="artifact-content" data-artifact-content>${esc(base?.content || '')}</textarea><button class="button primary" type="submit">Сохранить новую версию</button></form>`);
       const dialog=modal(),form=dialog.querySelector('[data-artifact-form]'),projectGeneration=generation,selectedRepository=repositoryId;
       const active=()=>projectGeneration===generation && !dialog.closest?.('[hidden]') && modal().querySelector('[data-artifact-form]')===form;
       form.onsubmit=async event=>{
@@ -106,13 +195,13 @@
           const updated=await api(`/repositories/${encodeURIComponent(selectedRepository)}/artifacts`);
           if(!active())return;
           if(revision)revision.instructions=element.querySelector('#project-instructions').value;
-          artifacts=updated;render();closeModal();
+          revision.documents=artifacts=updated;render();closeModal();
         } catch(error) {if(active())dialog.querySelector('[data-library-error]').textContent=error.message;}
         finally {if(button)button.disabled=false;}
       };
 
     }
-    return {load,pickVersion,get repositoryId(){return repositoryId;}};
+    return {load,pickVersion,pinLabels,labelsFor,saveContext,hasUnsavedChanges,get repositoryId(){return repositoryId;}};
   }
   const exported={create,versionLabel,suggestedAlias};if(typeof module!=='undefined')module.exports=exported;else root.FlowlineProjectLibrary=exported;
 })(globalThis);

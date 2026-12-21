@@ -97,3 +97,19 @@ test('condition references accept token whitespace but reject double-quoted prop
   assert.notEqual(graph.conditionInputError(JSON.stringify({result:'"{{source.result}}"'})),'');
   assert.equal(graph.conditionReference('"{{ source.result }}"'),'source.result');
 });
+
+test('string comparison has one linked source and a literal comparison value', () => {
+  const valid = {source:'{{check.stdout}}',operator:'eq',value:'OK'};
+  for (const operator of ['eq','ne']) {
+    const input = JSON.stringify({...valid,operator,value:'{{literal}}'});
+    assert.equal(graph.conditionReference(input),'check.stdout');
+    assert.equal(graph.conditionInputError(input),'');
+    assert.deepEqual(graph.conditionComparison(input),{...valid,operator,value:'{{literal}}'});
+  }
+  for (const override of [{value:null},{value:1},{value:undefined},{source:['{{check.stdout}}']},{source:'raw'},{operator:'bad'},{extra:1}]) {
+    const input = JSON.stringify({...valid,...override});
+    assert.notEqual(graph.conditionInputError(input),'');
+    assert.equal(graph.conditionComparison(input),null);
+  }
+  assert.equal(graph.conditionInputError('{"result":true,"operator":"legacy"}'),'');
+});

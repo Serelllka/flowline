@@ -3,8 +3,8 @@ package save
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
-	"time"
 
 	"flowline/internal/api/http/httpjson"
 	"flowline/internal/model"
@@ -23,12 +23,39 @@ func New(store *sqlite.Store) http.HandlerFunc {
 			return
 		}
 
-		p.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		if err := store.SavePipeline(p); err != nil {
+		expected, err := precondition(r.Header)
+		if err != nil {
+			httpjson.Error(w, http.StatusBadRequest, err)
+			return
+		}
+
+		saved, err := store.SavePipelineVersion(p, expected)
+		if err != nil {
 			httpjson.Error(w, 400, err)
 			return
 		}
 
-		httpjson.Write(w, 200, p)
+		w.Header().Set("ETag", strconv.Quote(saved.UpdatedAt))
+		httpjson.Write(w, http.StatusOK, saved)
 	}
+}
+
+func precondition(headers http.Header) (*string, error) {
+	match, absent := headers.Values("If-Match"), headers.Values("If-None-Match")
+	if len(match)+len(absent) == 0 {
+		return nil, nil
+	}
+	if len(absent) == 1 && len(match) == 0 && absent[0] == "*" {
+		return new(string), nil
+	}
+
+	if len(match) == 1 && len(absent) == 0 {
+		value := match[0]
+		if len(value) > 2 && value[0] == '"' && value[len(value)-1] == '"' && !strings.ContainsAny(value[1:len(value)-1], "\" ,\t") {
+			version := value[1 : len(value)-1]
+			return &version, nil
+		}
+	}
+
+	return nil, errors.New("укажите If-None-Match: * или один If-Match с версией в кавычках")
 }

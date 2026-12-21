@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fields = require('./node-artifacts.js');
+const renderParts = (...args) => Object.values(fields.parts(...args)).join('');
 
 function panelFixture({single = {}, lists = {}} = {}) {
   return {
@@ -15,14 +16,22 @@ function callbacks(extra = {}) {
 }
 const sources = [{nodeId:'source-stable-id',nodeName:'Разработчик',declarationId:'declaration-stable-id',name:'Спецификация',kind:'markdown'}];
 
+test('without an upstream document the library and removal remain available', () => {
+  const html=renderParts({type:'cmd',artifactInputs:[{name:'old',nodeId:'removed',declarationId:'gone'}]});
+  assert.doesNotMatch(html,/id="(?:document-source|add-document-input)"/);
+  assert.match(html,/id="pick-artifact-input"/);
+  assert.match(html,/data-document-remove="0"/);
+  assert.match(html,/Источник недоступен/);
+});
+
 test('documents use readable sources, grouped details and no visible declaration IDs', () => {
   const node = {type:'ai',artifactInputs:[{name:'spec',nodeId:sources[0].nodeId,declarationId:sources[0].declarationId}],artifactOutputs:[{id:'private-declaration-id',name:'Документ',kind:'markdown',outputId:'output-stable-id'}],outputs:[{id:'output-stable-id',name:'Ответ'}]};
   const before = structuredClone(node);
-  const html = fields.form(node,{sources});
-  assert.match(html,/data-config-section="documents"/);
+  const html = renderParts(node,{sources});
+  assert.match(html,/id="pick-artifact-input"/);
   assert.match(html,/data-config-section="document-json"/);
   assert.match(html,/Разработчик \/ Спецификация/);
-  assert.match(html,/>Документы <span class="config-summary">2/);
+  assert.equal(fields.summary(node,sources).count,2);
   assert.doesNotMatch(html,/private-declaration-id/);
   assert.deepEqual(node,before);
 });
@@ -30,19 +39,19 @@ test('documents use readable sources, grouped details and no visible declaration
 test('missing refs and unknown formats stay selected and visible without resetting saved values', () => {
   const node = {type:'review',artifactInputs:[{name:'spec',nodeId:'gone-node',declarationId:'gone-doc'}],artifactOutputs:[{id:'stable',name:'Custom',kind:'custom-format',outputId:'gone-output'}],checkPolicy:{decisionOutputId:'old-decision',feedbackOutputId:'old-feedback'}};
   const before = structuredClone(node);
-  const html = fields.form(node);
+  const html = renderParts(node);
   assert.match(html,/Источник недоступен/);
   assert.match(html,/<option value="custom-format" selected>Неизвестный формат: custom-format/);
   assert.match(html,/<option value="gone-output" selected>Результат недоступен/);
   assert.match(html,/<option value="old-decision" selected>Результат недоступен/);
-  assert.match(html,/data-config-section="check-policy"/);
+  assert.match(html,/data-check-settings/);
   assert.deepEqual(node,before);
 });
 
 test('legacy AI gets checking controls while Text and Condition do not get inputs', () => {
-  for (const type of [undefined,'','develop','review','test','publish','prompt']) assert.match(fields.form({type}),/check-policy-enabled/);
-  assert.doesNotMatch(fields.form({type:'text'}),/node-artifact-inputs|document-source|check-policy-enabled/);
-  assert.equal(fields.form({type:'condition'}),'');
+  for (const type of [undefined,'','develop','review','test','publish','prompt']) assert.match(renderParts({type}),/check-policy-enabled/);
+  assert.doesNotMatch(renderParts({type:'text'}),/node-artifact-inputs|document-source|check-policy-enabled/);
+  assert.equal(renderParts({type:'condition'}),'');
 });
 
 test('source picker adds exact stable refs with a unique alias, removal preserves other pins', () => {
@@ -83,7 +92,7 @@ test('invalid raw JSON preserves existing bindings and the editable draft', () =
   assert.equal(error.hidden,true);
   assert.equal(node.artifactInputs[0].custom,'preserve');
   assert.equal(node.artifactInputs[1].declarationId,'custom-declaration');
-  assert.match(fields.form(node),/Источник недоступен/);
+  assert.match(renderParts(node),/Источник недоступен/);
 });
 
 test('library selection preserves exact version pins and passes names for alias selection', () => {
@@ -112,11 +121,11 @@ test('parser rejects malformed objects and partial conflicting source identities
 });
 
 test('invalid document and checker sections open despite saved disclosure preferences', () => {
-  const html = fields.form({type:'ai',artifactInputs:[{name:'spec',nodeId:'missing',declarationId:'missing'}],checkPolicy:{}});
-  assert.match(html,/data-config-section="documents" open data-config-error="true"/);
-  assert.match(html,/data-config-section="check-policy" open data-config-error="true"/);
-  const publication = fields.form({type:'text',artifactOutputs:[{id:'d',name:'Doc',kind:'custom'}]});
-  assert.match(publication,/data-config-section="documents" open data-config-error="true"/);
+  const html = renderParts({type:'ai',artifactInputs:[{name:'spec',nodeId:'missing',declarationId:'missing'}],checkPolicy:{}});
+  assert.match(html,/Источник недоступен/);
+  assert.match(html,/Выберите два разных результата/);
+  const publication = renderParts({type:'text',artifactOutputs:[{id:'d',name:'Doc',kind:'custom'}]});
+  assert.match(publication,/Неизвестный формат/);
 });
 
 test('unfinished JSON survives rerenders with validation error until repaired', () => {
@@ -128,17 +137,17 @@ test('unfinished JSON survives rerenders with validation error until repaired', 
   assert.equal(options.counts.changed,1);
   assert.ok(fields.validationError(node));
   node.name = 'Renamed';
-  const html = fields.form(node);
+  const html = renderParts(node);
   assert.match(html,/\[\{unfinished<\/textarea>/);
   assert.match(html,/data-config-section="document-json" open data-config-error="true"/);
-  assert.match(html,/data-config-section="documents" open data-config-error="true"/);
+  assert.match(html,/id="artifact-input-error"/);
   assert.deepEqual(node.artifactInputs,[{name:'spec',versionId:'v1'}]);
   input.value = '[{"name":"fixed","versionId":"v2"}]';
   input.oninput();
   assert.equal(fields.validationError(node),'');
   assert.deepEqual(node.artifactInputs,[{name:'fixed',versionId:'v2'}]);
   input.onchange();
-  assert.doesNotMatch(fields.form(node),/unfinished/);
+  assert.doesNotMatch(renderParts(node),/unfinished/);
 });
 
 test('valid raw JSON stays literal after change and rerender until bindings are edited', () => {
@@ -149,8 +158,8 @@ test('valid raw JSON stays literal after change and rerender until bindings are 
   input.oninput();
   input.onchange();
   assert.equal(fields.validationError(node),'');
-  assert.ok(fields.form(node).includes('[  { &quot;name&quot; : &quot;doc&quot;, &quot;versionId&quot; : &quot;v1&quot; }  ]'));
+  assert.ok(renderParts(node).includes('[  { &quot;name&quot; : &quot;doc&quot;, &quot;versionId&quot; : &quot;v1&quot; }  ]'));
   remove.onclick();
   assert.deepEqual(node.artifactInputs,[]);
-  assert.doesNotMatch(fields.form(node),/versionId/);
+  assert.doesNotMatch(renderParts(node),/versionId/);
 });

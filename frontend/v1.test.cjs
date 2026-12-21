@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const continuation=require('./run-continuation.js');
 const templates=require('./templates.js');
 const fields=require('./node-artifacts.js');
+const renderParts = (...args) => Object.values(fields.parts(...args)).join('');
 
 test('continuation chooses selected attempt checkpoint and preserves literal input JSON precision',()=>{
  const run={id:'parent',checkpointId:'latest'};
@@ -43,10 +44,10 @@ test('artifact inputs reject mixed version/source, duplicate aliases and missing
  for(const input of ['{}','[{"name":"spec"}]','[{"name":"spec","versionId":"v1","nodeId":"check","declarationId":"d"}]','[{"name":"a","versionId":"1"},{"name":"a","versionId":"2"}]'])assert.throws(()=>fields.parseInputs(input));
 });
 test('artifact and checker forms escape values and do not add inputs to Text or Condition',()=>{
- const text=fields.form({type:'text',outputs:[],artifactOutputs:[{id:'d',name:'<script>',kind:'text',path:'<file>'}]});
+ const text=renderParts({type:'text',outputs:[],artifactOutputs:[{id:'d',name:'<script>',kind:'text',path:'<file>'}]});
  assert.match(text,/&lt;script&gt;/);assert.doesNotMatch(text,/node-artifact-inputs/);assert.doesNotMatch(text,/<script>/);
- assert.equal(fields.form({type:'condition'}),'');
- assert.match(fields.form({type:'ai',outputs:[],checkPolicy:{}}),/data-check-field/);
+ assert.equal(renderParts({type:'condition'}),'');
+ assert.match(renderParts({type:'ai',outputs:[],checkPolicy:{}}),/data-check-field/);
 });
 
 function surface() {

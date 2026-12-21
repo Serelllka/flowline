@@ -4,6 +4,7 @@ type Output struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Source string `json:"source,omitempty"`
+	Format string `json:"format,omitempty"`
 }
 
 type Source struct {
@@ -67,6 +68,10 @@ func (o Output) StreamSource() string {
 }
 
 func (n Node) ValidOutputSource(o Output) bool {
+	if o.Format != "" && (o.Format != "json" || n.ExecutionType() != "ai") {
+		return false
+	}
+
 	if n.ExecutionType() != "cmd" {
 		return o.Source == ""
 	}

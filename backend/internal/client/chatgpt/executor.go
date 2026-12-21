@@ -18,6 +18,29 @@ type Executor struct {
 	config model.ExecutorConfig
 }
 
+// AutomaticProfile makes the OAuth connection usable without writing settings.
+// Explicit ChatGPT profiles keep their original IDs and names.
+func (c *Client) AutomaticProfile(configs []model.ExecutorConfig) *model.ExecutorConfig {
+	if !c.account.Status().Connected || len(configs) >= model.MaxExecutorProfiles {
+		return nil
+	}
+
+	used := make(map[string]bool, len(configs))
+	for _, profile := range configs {
+		if profile.Kind == "chatgpt" {
+			return nil
+		}
+		used[profile.ID] = true
+	}
+
+	id := "chatgpt"
+	for suffix := 2; used[id]; suffix++ {
+		id = fmt.Sprintf("chatgpt-%d", suffix)
+	}
+
+	return &model.ExecutorConfig{ID: id, Kind: "chatgpt", Name: "ChatGPT"}
+}
+
 func (c *Client) Executor(config model.ExecutorConfig) *Executor {
 	return &Executor{client: c, config: config}
 }

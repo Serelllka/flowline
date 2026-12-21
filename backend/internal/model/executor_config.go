@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const MaxExecutorProfiles = 64
+
 // ExecutorConfig contains no secrets. APIKeyEnv names a server environment variable.
 // CLI subscription authentication remains in the CLI's own credential store.
 type ExecutorConfig struct {
@@ -28,7 +30,7 @@ func DefaultExecutorConfigs() []ExecutorConfig {
 }
 
 func ValidateExecutorConfigs(configs []ExecutorConfig) error {
-	if len(configs) > 64 {
+	if len(configs) > MaxExecutorProfiles {
 		return errors.New("допускается не более 64 исполнителей")
 	}
 	ids := map[string]bool{}

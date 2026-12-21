@@ -401,3 +401,13 @@ test('repeat route and preview pass below the cards with their label below the r
   assert.match(ui.element('#edges').html,/L 20 570 /);
   assert.match(ui.element('#edges').html,/<text class="edge-label" x="428" y="592" text-anchor="middle">no · повтор/);
 });
+
+test('a new data edge enables the input envelope on a legacy AI role, without replacing existing JSON',()=>{
+  const {run}=editor();
+  run("nodeById('b').type='review'");
+  assert.equal(run("nodeById('b').inputJson"),undefined);
+  run("connect('a','b')");
+  assert.equal(run("nodeById('b').inputJson"),'{}');
+  run(`removeEdge('a','b'); nodeById('b').inputJson='{"task":"{{a.text}}"}'; connect('a','b')`);
+  assert.equal(run("nodeById('b').inputJson"),'{"task":"{{a.text}}"}');
+});

@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 
@@ -13,13 +14,35 @@ import (
 	"flowline/internal/repository/settings"
 )
 
-func (e *Engine) ExecutorInfos() []model.ExecutorInfo {
+func (e *Engine) executorSnapshot() (map[string]model.Executor, []model.ExecutorConfig) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	registry := maps.Clone(e.executors)
+	configs := append([]model.ExecutorConfig{}, e.configs...)
+	e.mu.Unlock()
 
-	infos := make([]model.ExecutorInfo, 0, len(e.executors))
-	for _, executor := range e.executors {
-		infos = append(infos, executor.Info())
+	if profile := e.chatGPT.AutomaticProfile(configs); profile != nil && registry[profile.ID] == nil {
+		registry[profile.ID] = e.chatGPT.Executor(*profile)
+		configs = append(configs, *profile)
+	}
+
+	return registry, configs
+}
+
+func (e *Engine) ExecutorInfos() []model.ExecutorInfo {
+	registry, configs := e.executorSnapshot()
+	byID := make(map[string]model.ExecutorConfig, len(configs))
+	for _, config := range configs {
+		byID[config.ID] = config
+	}
+
+	infos := make([]model.ExecutorInfo, 0, len(registry))
+	for _, executor := range registry {
+		info := executor.Info()
+		if config, ok := byID[info.ID]; ok {
+			info.Kind = config.Kind
+			info.Model = config.Model
+		}
+		infos = append(infos, info)
 	}
 
 	sort.Slice(infos, func(i, j int) bool { return infos[i].ID < infos[j].ID })

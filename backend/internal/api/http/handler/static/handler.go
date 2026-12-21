@@ -25,7 +25,8 @@ func New(frontend string) http.HandlerFunc {
 		switch name {
 		case "index.html", "styles.css", "app.js", "icons.js", "graph.js", "executor-config.js",
 			"chatgpt.js", "templates.js", "development.js", "loops.js", "project-library.js",
-			"node-artifacts.js", "run-continuation.js":
+			"node-artifacts.js", "run-continuation.js", "inspector-tabs.js", "inspector-tabs.css",
+			"prompt-mentions.js", "prompt-mentions.css", "block-settings.css":
 		default:
 			http.NotFound(w, r)
 			return

@@ -106,6 +106,12 @@ test('blocked login tab still exposes a safe link, completes once and supports d
   panel.stop();
 });
 
+test('connected account is ready to select without adding or saving a profile', () => {
+  const html = chatgpt.accountHTML({status:{connected:true,signedIn:true}},false,false);
+  assert.match(html,/Отключить/);
+  assert.doesNotMatch(html,/Добавить профиль|Сохранить профили/);
+});
+
 test('a signed-in account without subscription access can consent again or sign out', () => {
   const html = chatgpt.accountHTML({status:{signedIn:true,connected:false,error:'Требуется разрешение'}},false,false);
   assert.match(html,/Разрешить доступ/);

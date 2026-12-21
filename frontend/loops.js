@@ -16,6 +16,14 @@
     return found;
   }
 
+  function contains(pipeline, nodeId) {
+    const loops = pipeline.edges.filter(edge => edge.loop).map(edge => ({startNodeId:edge.to,endNodeId:edge.from}));
+    if (pipeline.loop) loops.push(pipeline.loop);
+    if (!loops.length) return false;
+    const forward = {edges:pipeline.edges.filter(edge => !edge.loop)};
+    return loops.some(loop => reachable(forward,loop.startNodeId).has(nodeId) && reachable(forward,loop.endNodeId,true).has(nodeId));
+  }
+
   function validate(pipeline, loop) {
     if (!loop) return [];
     const start = pipeline.nodes.find(node => node.id === loop.startNodeId);
@@ -61,7 +69,7 @@
     return `<g class="loop-edge"><path class="edge-hit" data-loop-edge="true" d="${path}" ${readonly ? '' : 'tabindex="0" role="button"'} aria-label="Цикл при REWORK, максимум ${escape(loop.maxIterations)} попыток"/><path class="edge-line loop-line" d="${path}" marker-end="url(#edge-arrow)"/><text class="loop-label" x="${(x1+x2)/2}" y="${top-9}" text-anchor="middle">REWORK · до ${escape(loop.maxIterations)} попыток</text></g>`;
   }
 
-  const api = {validate,defaults,outputOptions,form,edge};
+  const api = {validate,defaults,outputOptions,form,edge,contains};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FlowlineLoops = api;
 })(globalThis);

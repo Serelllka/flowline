@@ -11,16 +11,17 @@ import (
 func New(engine *run.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			PipelineID   string `json:"pipelineId"`
-			RepositoryID string `json:"repositoryId"`
-			Branch       string `json:"branch"`
-			PRNumber     int    `json:"prNumber"`
+			PipelineID        string  `json:"pipelineId"`
+			RepositoryID      string  `json:"repositoryId"`
+			Branch            string  `json:"branch"`
+			PRNumber          int     `json:"prNumber"`
+			ExpectedUpdatedAt *string `json:"expectedUpdatedAt"`
 		}
 		if !httpjson.Read(w, r, &request) {
 			return
 		}
 
-		run, err := engine.Start(r.Context(), request.PipelineID, request.RepositoryID, request.Branch, request.PRNumber)
+		run, err := engine.StartVersion(r.Context(), request.PipelineID, request.RepositoryID, request.Branch, request.PRNumber, request.ExpectedUpdatedAt)
 		if err != nil {
 			httpjson.Error(w, 400, err)
 			return

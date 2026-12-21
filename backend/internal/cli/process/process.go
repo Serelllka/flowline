@@ -20,6 +20,7 @@ const processOutputLimit = 4 << 20
 var ErrOutputLimit = errors.New("process output limit exceeded (4 MiB per stream or 64 KiB per line)")
 var secretAssignment = regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)`)
 var bearerSecret = regexp.MustCompile(`(?i)\bBearer\s+[^\s"',;]+`)
+var authHeader = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|cookie|set-cookie|x-api-key|x-auth-token)(\s*[:=]\s*)[^\r\n]+`)
 var urlCredential = regexp.MustCompile(`(https?://)[^/@\s]+@`)
 var knownToken = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{16,})\b`)
 var privateKey = regexp.MustCompile(`(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)`)
@@ -37,6 +38,7 @@ func Redact(text string) string {
 	}
 	text = privateKey.ReplaceAllString(text, "[REDACTED PRIVATE KEY]")
 	text = urlCredential.ReplaceAllString(text, "${1}[REDACTED]@")
+	text = authHeader.ReplaceAllString(text, "${1}${2}[REDACTED]")
 	text = bearerSecret.ReplaceAllString(text, "Bearer [REDACTED]")
 	text = secretAssignment.ReplaceAllString(text, "${1}[REDACTED]")
 

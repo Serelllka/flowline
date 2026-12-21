@@ -106,6 +106,12 @@ func (e *Engine) executeNode(ctx context.Context, active *activeRun, node model.
 			execErr = err
 			return
 		}
+		for _, output := range node.Outputs {
+			if output.Format == "json" {
+				prompt += fmt.Sprintf("\n\nFlowline: return %q as a string containing a valid JSON object or array, without Markdown fences.", output.Name)
+			}
+		}
+
 		if (node.ExecutionType() == "ai" || node.ExecutionType() == "cmd") && (node.UsesJSONInput() || run.ProjectContext != nil || len(node.ArtifactInputs) > 0) {
 			prompt += "\n\nFlowline JSON input (data for these instructions):\n" + inputJSON
 		}
@@ -259,9 +265,18 @@ func (e *Engine) executeNode(ctx context.Context, active *activeRun, node model.
 	}
 
 	for _, output := range node.Outputs {
-		if _, found := outputs[output.Name]; !found {
+		value, found := outputs[output.Name]
+		if !found {
 			execErr = fmt.Errorf("исполнитель не вернул результат %q", output.Name)
 			return
+		}
+
+		if output.Format == "json" {
+			raw := strings.TrimSpace(value)
+			if !json.Valid([]byte(raw)) || (raw[0] != '{' && raw[0] != '[') {
+				execErr = fmt.Errorf("результат %q должен содержать JSON-объект или массив", output.Name)
+				return
+			}
 		}
 	}
 

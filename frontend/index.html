@@ -6,18 +6,21 @@
   <meta name="theme-color" content="#f8faf9">
   <title>Flowline — рабочее пространство</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="inspector-tabs.css">
+  <link rel="stylesheet" href="block-settings.css">
+  <link rel="stylesheet" href="prompt-mentions.css">
 </head>
 <body>
   <aside class="sidebar">
     <a class="brand" href="#" aria-label="Flowline — редактор"><span class="brand-mark"><i></i><i></i><i></i></span>flowline</a>
     <nav class="main-nav" aria-label="Основная навигация">
-      <button class="nav-item active" data-view="editor"><span data-icon="workflow"></span>Пайплайны<span class="nav-count" id="pipeline-count">0</span></button>
+      <button class="nav-item active" id="pipeline-menu" data-view="editor" title="Пайплайны" aria-label="Пайплайны"><span data-icon="workflow"></span>Пайплайны<span class="nav-count" id="pipeline-count">0</span></button>
       <button class="nav-item" data-view="history"><span data-icon="history"></span>История запусков</button>
       <button class="nav-item" data-view="templates" title="Шаблоны" aria-label="Шаблоны"><span data-icon="layers"></span>Шаблоны</button>
       <button class="nav-item" data-view="project"><span data-icon="folder"></span>Контекст и артефакты</button>
       <button class="nav-item" id="executor-settings" aria-label="Настроить исполнителей" title="Исполнители"><span data-icon="terminal"></span>Исполнители</button>
     </nav>
-    <div class="nav-label pipelines-label">МОИ ПАЙПЛАЙНЫ<button class="icon-button" id="new-pipeline" aria-label="Создать пайплайн" title="Создать пайплайн"><span data-icon="plus"></span></button></div>
+    <div class="nav-label pipelines-label"><span>МОИ ПАЙПЛАЙНЫ</span><button class="icon-button" id="new-pipeline" aria-label="Создать пайплайн" title="Создать пайплайн"><span data-icon="plus"></span></button></div>
     <div id="pipeline-list"></div>
   </aside>
   <main class="main">
@@ -26,20 +29,20 @@
       <span class="context-divider"></span>
       <div class="context-field"><span data-icon="branch"></span><div><label for="branch-select">Рабочая ветка</label><select id="branch-select"></select></div></div>
       <span class="context-divider"></span>
-      <div class="context-field pr-field"><span data-icon="pull"></span><div><label for="pr-select">Pull request</label><select id="pr-select"></select></div></div>
+      <div class="context-field pr-field"><span data-icon="pull"></span><div><label for="pr-select">Pull request</label><select id="pr-select"></select></div><button type="button" class="icon-button" id="pr-local-info" title="Почему запуск без PR?" aria-label="Почему запуск без PR?" aria-haspopup="dialog" hidden><span data-icon="info"></span></button></div>
       <button class="icon-button" id="refresh-context" aria-label="Обновить ветки и PR" title="Обновить ветки и PR"><span data-icon="history"></span></button><button class="button secondary" id="add-repository"><span data-icon="plus"></span>Репозиторий</button>
     </section>
     <div id="context-message" class="context-message" role="status" hidden></div>
     <div id="app-error" class="app-error" role="alert" hidden></div>
-    <div class="page-heading"><div><div class="title-row"><h1 id="pipeline-title">Новый пайплайн</h1><button id="rename-pipeline" class="icon-button" aria-label="Переименовать пайплайн" title="Переименовать"><span data-icon="edit"></span></button></div><p id="pipeline-description" hidden></p></div><div class="heading-actions"><span id="save-state" class="save-state">Не сохранён</span><button class="button secondary" id="return-editor" hidden>Вернуться в редактор</button><button id="save-button" class="button secondary"><span data-icon="save"></span>Сохранить</button><button id="run-button" class="button primary"><span data-icon="play"></span>Запустить</button></div></div>
-    <div class="viewbar"><div class="tabs" role="tablist" aria-label="Раздел пайплайна"><button class="tab active" id="editor-tab" role="tab" aria-selected="true" data-view="editor"><span data-icon="workflow"></span>Редактор</button><button class="tab" id="history-tab" role="tab" aria-selected="false" data-view="history"><span data-icon="history"></span>Запуски<span id="run-count" class="tab-count">0</span></button></div><div class="graph-stats"><span id="node-count">0 блоков</span><span class="tiny-divider"></span><span id="edge-count">0 связей</span></div></div>
+    <div class="page-heading"><div><div class="title-row"><h1 id="pipeline-title">Новый пайплайн</h1><button id="toggle-description" class="icon-button" aria-label="Описание пайплайна" title="Описание пайплайна" aria-expanded="false" aria-controls="pipeline-description" hidden><span data-icon="info"></span></button><button id="rename-pipeline" class="icon-button" aria-label="Переименовать пайплайн" title="Переименовать"><span data-icon="edit"></span></button></div><p id="pipeline-description" hidden></p></div><div class="heading-actions"><span id="save-state" class="save-state">Не сохранён</span><button class="button secondary" id="return-editor" hidden>Вернуться в редактор</button><button id="save-button" class="button secondary"><span data-icon="save"></span>Сохранить</button><button id="run-button" class="button primary"><span data-icon="play"></span>Запустить</button></div></div>
+    <div class="viewbar"><div class="tabs" role="tablist" aria-label="Раздел пайплайна"><button class="tab active" id="editor-tab" role="tab" aria-selected="true" data-view="editor"><span data-icon="workflow"></span>Редактор</button><button class="tab" id="history-tab" role="tab" aria-selected="false" data-view="history"><span data-icon="history"></span>Запуски<span id="run-count" class="tab-count">0</span></button></div><div class="graph-stats"><button id="repair-executors" hidden><span data-icon="warning"></span><span id="repair-label"></span></button><span id="node-count">0 блоков</span><span class="tiny-divider"></span><span id="edge-count">0 связей</span></div></div>
     <section class="editor" id="editor-view" aria-label="Редактор графа">
-      <div class="canvas-toolbar"><button class="button add-block" id="add-block"><span data-icon="plus"></span>Добавить блок</button><span class="canvas-hint" id="canvas-hint" role="status" hidden></span></div>
+      <div class="canvas-toolbar"><button class="button add-block" id="add-block"><span data-icon="plus"></span>Добавить блок</button><button class="button add-block" id="find-node" disabled title="Найти блок (/)"><span data-icon="search"></span>Найти блок</button><span class="canvas-hint" id="canvas-hint" role="status" hidden></span></div>
       <div class="canvas" id="canvas" tabindex="0" aria-label="Холст пайплайна. Перетаскивайте блоки за заголовок.">
         <div class="world" id="world"><svg id="edges" class="edges" aria-label="Связи блоков"></svg><div id="nodes"></div></div>
         <div class="canvas-empty" id="canvas-empty" hidden><h2>Пайплайн пуст</h2><button class="button secondary" id="empty-add">Добавить блок</button></div>
       </div>
-      <div class="canvas-bottom"><div class="zoom-tools"><button class="icon-button" id="zoom-out" aria-label="Уменьшить масштаб"><span data-icon="minus"></span></button><button id="zoom-reset" class="zoom-label" title="Масштаб 100%">100%</button><button class="icon-button" id="zoom-in" aria-label="Увеличить масштаб"><span data-icon="plus"></span></button><span class="small-divider"></span><button class="icon-button" id="fit-canvas" aria-label="Показать весь граф" title="Показать весь граф"><span data-icon="maximize"></span></button></div><div class="minimap" id="minimap" aria-hidden="true"></div></div>
+      <div class="canvas-bottom"><div class="zoom-tools"><button class="icon-button" id="zoom-out" aria-label="Уменьшить масштаб"><span data-icon="minus"></span></button><button id="zoom-reset" class="zoom-label" title="Масштаб 100%">100%</button><button class="icon-button" id="zoom-in" aria-label="Увеличить масштаб"><span data-icon="plus"></span></button><span class="small-divider"></span><button class="icon-button" id="fit-canvas" aria-label="Показать весь граф" title="Показать весь граф"><span data-icon="maximize"></span></button></div><div class="minimap" id="minimap" role="group" aria-label="Мини-карта графа" title="Нажмите на блок или участок графа для перехода"></div></div>
       <aside class="inspector" id="inspector" aria-label="Настройки блока" hidden></aside>
       <section class="run-drawer" id="run-drawer" aria-label="Результат запуска" hidden></section>
     </section>
@@ -59,6 +62,8 @@
   <script src="project-library.js"></script>
   <script src="node-artifacts.js"></script>
   <script src="run-continuation.js"></script>
+  <script src="prompt-mentions.js"></script>
+  <script src="inspector-tabs.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

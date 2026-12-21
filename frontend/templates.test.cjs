@@ -75,11 +75,12 @@ test('instances have fresh node/output IDs and remain independent of template ed
 
 test('capture removes source graph bindings, positions and identities while preserving block configuration', () => {
   const node = freeze({...ai(),id:'source-node',x:700,y:900,promptSource:{nodeId:'text',outputId:'text-output'},inputs:{changes:{nodeId:'parent',outputId:'parent-output'}},outputs:[{id:'source-output',name:'result'}]});
-  const captured = templates.capture(node,'template-copy');
+  const source = {id:'text',type:'text',text:'Linked prompt',outputs:[{id:'text-output'}]};
+  const captured = templates.capture(node,'template-copy',{nodes:[source,node]});
   assert.equal(captured.id,'template-copy');
   assert.equal(captured.name,node.name);
   assert.equal(captured.executor,node.executor);
-  assert.equal(captured.prompt,node.prompt);
+  assert.equal(captured.prompt,source.text);
   assert.equal(captured.inputJson,node.inputJson);
   assert.deepEqual(captured.outputs,[{key:'output_1',name:'result'}]);
   for (const key of ['x','y','inputs','edges','nodeId','promptSource']) assert(!Object.hasOwn(captured,key),key);
@@ -264,6 +265,7 @@ test('controller retains edited draft on failed save and persists it only after 
   assert.equal(name.disabled,false);
   assert.equal(element.querySelector('#template-error').textContent,'SQLite unavailable');
   assert.equal(element.querySelector('#template-error').hidden,false);
+  assert.match(element.innerHTML,/<div class="modal-actions">\s*<p[^>]*id="template-error"[^>]*role="alert"/);
   assert.equal(controller.items[0].name,definition.name);
 
   await controller.save();
@@ -345,4 +347,13 @@ test('controller captures a block as a new portable template without modifying t
 
 test('condition capture rejects unsupported templates instead of converting them to AI', () => {
   assert.throws(() => templates.capture({type:'condition',name:'Condition',inputJson:'{"result":false}'},'saved'),/Условие/);
+});
+
+test('JSON output format survives capture, template storage and instantiation',()=>{
+  const source=ai({outputs:[{name:'report',id:'out',format:'json'}]});
+  const definition=templates.capture(source,'t');
+  const payload=templates.payload(definition);
+  const block=templates.instantiate(payload,kind=>kind+'-id',0,0);
+  assert.equal(block.outputs[0].format,'json');
+  assert.notEqual(block.outputs[0].id,'out');
 });

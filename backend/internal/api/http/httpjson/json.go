@@ -25,6 +25,8 @@ func Error(w http.ResponseWriter, status int, err error) {
 		status = http.StatusRequestEntityTooLarge
 	case errors.Is(err, sql.ErrNoRows):
 		status = http.StatusNotFound
+	case errors.Is(err, sqlite.ErrPipelinePrecondition):
+		status = http.StatusPreconditionFailed
 	case errors.Is(err, sqlite.ErrConflict), errors.Is(err, sqlite.ErrImmutable):
 		status = http.StatusConflict
 	case errors.Is(err, sqlite.ErrInvalid):

@@ -5,6 +5,7 @@ run:
 
 build:
 	cd backend && go build -o ../bin/flowline ./cmd/service
+	cd backend && go build -o ../bin/flowline-mcp ./cmd/flowline-mcp
 
 test:
 	cd backend && go test -race ./...

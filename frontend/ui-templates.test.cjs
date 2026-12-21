@@ -11,7 +11,7 @@ const definition = overrides => ({
 });
 
 // Event harness for disclosure state and controller payloads; browser rendering is checked separately.
-function harness() {
+function harness(executors=[{id:'codex',name:'Codex',available:true}]) {
   const controls = new Map(), saved = [];
   let html = '', sequence = 0;
   const element = {
@@ -35,8 +35,8 @@ function harness() {
     }
   };
   const controller = templates.create({
-    element,api:async (url,options) => { const value=JSON.parse(options.body); saved.push(value); return value; },
-    getExecutors:() => [{id:'codex',name:'Codex',available:true}],newID:kind => `${kind}-${++sequence}`,
+    element,api:async (url,options) => { if(url==="/chatgpt/models")return {models:[{id:"gpt-test"}]}; const value=JSON.parse(options.body); saved.push(value); return value; },
+    getExecutors:() => executors,newID:kind => `${kind}-${++sequence}`,
     openModal() {},closeModal() { controller.dismiss(); },modalHeader:() => '',getModal:() => element,onUse() {},icon:() => ''
   });
   const section = name => element.querySelectorAll('[data-config-section]').find(item => item.dataset.configSection===`template-${name}`);
@@ -94,6 +94,35 @@ test('template section expansion survives rerender and resets for another templa
   for (const name of ['inputs','outputs','documents','check']) assert.equal(section(name).open,false,name);
 });
 
+test('a blank instruction with a selected CLI and an added document points to the exact field in the action area',async()=>{
+  const {controller,element,saved,input}=harness();
+  controller.edit();
+  input('#template-name','Разработчик');
+  input('#template-prompt','');
+  element.querySelector('#template-add-document').onclick();
+  await controller.save();
+  assert.equal(saved.length,0);
+  const alert=element.querySelector('#template-error');
+  assert.equal(alert.hidden,false);
+  assert.match(alert.textContent,/«Инструкции»/);
+  assert.doesNotMatch(alert.textContent,/исполнител|промпт/i);
+  assert.match(element.innerHTML,/<form id="template-form"[^>]*novalidate/);
+  assert.match(element.innerHTML,/class="template-fields"[\s\S]*<div class="modal-actions">\s*<p[^>]*id="template-error"[^>]*role="alert"[\s\S]*id="template-save"/);
+  assert.match(element.innerHTML,/data-doc-name="0"[^>]*><\/label>\s*<button[^>]*data-doc-remove="0"[^>]*aria-label="Удалить документ Документ"/);
+  input('#template-prompt','Новые инструкции');
+  await controller.save();
+  assert.equal(saved[0].prompt,'Новые инструкции');
+  assert.equal(saved[0].artifactOutputs.length,1);
+});
+
+test('missing executor and missing instructions are separate template errors',()=>{
+  const noExecutor=templates.validate(definition({executor:''}));
+  assert.equal(noExecutor.length,1);
+  assert.match(noExecutor[0],/исполнител/i);
+  assert.doesNotMatch(noExecutor[0],/промпт|инструкции/i);
+  assert.equal(templates.validate(definition({executor:'',prompt:' '})).length,2);
+});
+
 test('invalid advanced values expose their section and visible errors without saving', async () => {
   for (const [name,overrides] of [
     ['inputs',{inputJson:'{invalid'}],
@@ -105,6 +134,7 @@ test('invalid advanced values expose their section and visible errors without sa
     controller.edit(definition(overrides));
     await controller.save();
     assert.equal(section(name).open,true,name);
+    assert.equal(element.querySelector('#template-advanced').open,true,name);
     assert.equal(element.querySelector('#template-error').hidden,false,name);
     assert.ok(element.querySelector('#template-error').textContent.length,name);
     assert.equal(saved.length,0,name);
@@ -146,4 +176,116 @@ test('CMD and Text keep script or text primary while their output configuration 
     assert.doesNotMatch(html,/<details[^>]*\sopen(?:\s|=|>)/);
     assert.deepEqual(source,original);
   }
+});
+
+test('AI, CMD and Text keep separate unsaved drafts, including invalid raw document input',async()=>{
+  const {controller,element,saved,input,section}=harness();
+  const change=type=>element.querySelector('#template-type').onchange({target:{value:type}});
+  const source=definition();
+  controller.edit(source);
+  input('#template-prompt','Updated instructions');
+  section('outputs').open=true;
+  input('#template-artifacts','[{"draft":');
+  change('cmd');
+  assert.match(element.innerHTML,/id="template-json"[^>]*>\{\}<\/textarea>/);
+  input('#template-command','printf task');
+  input('#template-json','{"only":"cmd"}');
+  input('[data-template-output="0"]','report');
+  change('text');
+  input('#template-text','only text');
+  change('cmd');
+  assert.match(element.innerHTML,/printf task/);
+  assert.match(element.innerHTML,/only&quot;:&quot;cmd/);
+  assert.match(element.innerHTML,/value="report"/);
+  change('ai');
+  assert.equal(section('outputs').open,true);
+  assert.match(element.innerHTML,/Updated instructions/);
+  assert.match(element.innerHTML,/\[{&quot;draft&quot;:/);
+  await controller.save();
+  assert.equal(saved.length,0);
+  input('#template-artifacts',JSON.stringify(source.artifactOutputs));
+  await controller.save();
+  assert.deepEqual(saved,[templates.payload({...source,prompt:'Updated instructions'})]);
+});
+
+test('capturing instructions copies only the linked text and keeps graph references intact',async()=>{
+  const {controller,element,saved}=harness();
+  const source={id:'src',name:'Source <A>',type:'text',text:'  Real {{task}}\n',outputs:[{id:'out',name:'text'}]};
+  const node={...templates.fresh('ai','ai','codex'),name:'Developer',prompt:'Stale fallback',promptSource:{nodeId:'src',outputId:'out'}};
+  const graph={nodes:[source,node],edges:[{from:'src',to:'ai'}]},before=structuredClone(graph);
+  controller.capture(node,graph);
+  assert.match(element.innerHTML,/Source &lt;A&gt;/);
+  assert.match(element.innerHTML,/Real \{\{task\}\}/);
+  assert.doesNotMatch(element.innerHTML,/Stale fallback/);
+  await controller.save();
+  assert.equal(saved[0].prompt,source.text);
+  assert.equal(saved[0].promptSource,undefined);
+  assert.deepEqual(graph,before);
+  controller.capture(node,{nodes:[{...source,outputs:[]}],edges:graph.edges});
+  assert.doesNotMatch(element.innerHTML,/Stale fallback/);
+  await controller.save();
+  assert.equal(saved.length,1);
+});
+
+test('single available executor remains explicit when unchosen or unavailable, and ChatGPT mode/model survive type changes',async()=>{
+  const profile={id:'chat',name:'ChatGPT',kind:'chatgpt',available:true,agentAvailable:true};
+  const {controller,element,saved}=harness([profile]);
+  const source=definition({executor:'chat'});
+  controller.edit(source);
+  await Promise.resolve();
+  assert.doesNotMatch(element.innerHTML,/<select[^>]*id="template-executor"/);
+  assert.match(element.innerHTML,/template-executor-name/);
+  const change=(name,value)=>{const field=element.querySelector('#template-'+name); field.value=value;field.onchange({target:field});};
+  change('chatgpt-mode','agent');
+  change('chatgpt-model','gpt-test');
+  change('type','cmd');
+  change('type','ai');
+  await controller.save();
+  assert.deepEqual(saved,[templates.payload({...source,chatgptMode:'agent',chatgptModel:'gpt-test'})]);
+  for(const [id,profiles] of [['',[profile]],['chat',[{...profile,available:false}]],['chat',[profile,{...profile,id:'second'}]]]) {
+    assert.match(templates.form({...source,executor:id},profiles),/<select[^>]*id="template-executor"/);
+  }
+});
+
+test('named document controls update raw JSON and keep keys when changing source or switching types',async()=>{
+  const {controller,element,saved,input}=harness();
+  const source=definition();
+  controller.edit(source);
+  input('[data-doc-name="0"]','Release');
+  input('[data-doc-kind="0"]','json');
+  const raw=()=>JSON.parse(element.querySelector('#template-artifacts').value);
+  assert.deepEqual(raw()[0],{...source.artifactOutputs[0],name:'Release',kind:'json'});
+  const origin=element.querySelector('[data-doc-source="0"]');
+  origin.value='';origin.onchange();
+  input('[data-doc-path="0"]','out/doc.json');
+  const expected={name:'Release',key:'report-key',kind:'json',path:'out/doc.json'};
+  assert.deepEqual(raw(),[expected]);
+  element.querySelector('#template-add-document').onclick();
+  assert.match(element.innerHTML,/data-doc-name="1"/);
+  element.querySelector('[data-doc-remove="1"]').onclick();
+  element.querySelector('#template-type').onchange({target:{value:'text'}});
+  element.querySelector('#template-type').onchange({target:{value:'ai'}});
+  assert.match(element.innerHTML,/value="out\/doc.json"/);
+  await controller.save();
+  assert.deepEqual(saved[0].artifactOutputs,[expected]);
+});
+
+test('advanced summary updates on input and malformed raw documents cannot overwrite saved values',async()=>{
+  const {controller,element,saved,input}=harness();
+  controller.edit({...templates.fresh('ai','t','codex'),name:'A'});
+  const summary=element.querySelector('#template-advanced-summary');
+  input('#template-json','{"custom":true}');
+  assert.match(summary.textContent,/JSON/);
+  input('#template-json','{}');
+  assert.equal(summary.textContent,'');
+  input('#template-artifacts','[null]');
+  assert.match(summary.textContent,/Ошибка · Документы/);
+  await controller.save();
+  assert.equal(saved.length,0);
+  assert.equal(element.querySelector('#template-advanced').open,true);
+  assert.equal(element.querySelector('#template-raw').open,true);
+  input('#template-artifacts','[{"key":"d","name":"Doc","kind":"text","outputKey":"output_1"}]');
+  assert.match(element.querySelector('#template-document-fields').innerHTML,/value="Doc"/);
+  await controller.save();
+  assert.equal(saved[0].artifactOutputs[0].name,'Doc');
 });

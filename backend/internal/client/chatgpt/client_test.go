@@ -49,6 +49,37 @@ func testNode(mode string) model.Node {
 	}
 }
 
+func TestConnectedAccountProvidesExecutorWithoutSavedProfiles(t *testing.T) {
+	c := New(t.TempDir())
+	if config := c.AutomaticProfile(nil); config != nil {
+		t.Fatal("disconnected account advertised")
+	}
+
+	c.account = &testSession{}
+	for _, configs := range [][]model.ExecutorConfig{nil, {}, model.DefaultExecutorConfigs()} {
+		config := c.AutomaticProfile(configs)
+		if config == nil || *config != (model.ExecutorConfig{ID: "chatgpt", Kind: "chatgpt", Name: "ChatGPT"}) {
+			t.Fatalf("expected a stable, credential-free profile, got %+v", config)
+		}
+
+		info := c.Executor(*config).Info()
+		if !info.Available || info.ID != config.ID || info.Kind != config.Kind {
+			t.Fatalf("profile cannot be selected: %+v", info)
+		}
+	}
+
+	saved := []model.ExecutorConfig{{ID: "custom", Kind: "chatgpt", Name: "Personal"}}
+	if config := c.AutomaticProfile(saved); config != nil {
+		t.Fatalf("duplicate profile: %+v", config)
+	}
+
+	reserved := []model.ExecutorConfig{{ID: "chatgpt", Kind: "codex", Name: "Custom CLI", Command: "codex"}}
+	config := c.AutomaticProfile(reserved)
+	if config == nil || config.ID == "chatgpt" || model.ValidateExecutorConfigs(append(reserved, *config)) != nil {
+		t.Fatalf("overwrote a custom executor: %+v", config)
+	}
+}
+
 func TestModelRequestAndCatalog(t *testing.T) {
 	session := &testSession{}
 	var prepared []model.PreparedRequest

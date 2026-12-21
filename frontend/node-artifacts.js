@@ -23,27 +23,56 @@
       ? option(selected, 'Результат недоступен', true) : '') + outputs.map(output => option(output.id, output.name, output.id === selected)).join('');
   }
 
-  function form(node, {sources = []} = {}) {
+  function summary(node,sources = []) {
+    const inputs = node.artifactInputs || [], declarations = node.artifactOutputs || [], outputs = node.outputs || [];
+    const rawError = validationError(node);
+    const missingSource = inputs.some(input => !input.versionId && !sources.some(source => source.nodeId === input.nodeId && source.declarationId === input.declarationId));
+    const invalidDeclaration = declarations.some(item => !item.name?.trim() || !['text','markdown','json'].includes(item.kind) ||
+      (item.outputId ? !outputs.some(output => output.id === item.outputId) : !item.path?.trim()));
+    const invalidCheck = !!node.checkPolicy && (node.checkPolicy.decisionOutputId === node.checkPolicy.feedbackOutputId ||
+      ['decisionOutputId','feedbackOutputId'].some(key => !outputs.some(output => output.id === node.checkPolicy[key])));
+    const count = inputs.length + declarations.length;
+    const error = rawError ? 'исправьте JSON' : missingSource ? 'источник недоступен' : invalidDeclaration ? 'проверьте настройки' : '';
+    return {count,invalidCheck,invalidDeclaration,missingSource,error,label:error ? `${count} · ${error}` : String(count)};
+  }
+
+  function parts(node, {sources = [], loop, labels = new Map()} = {}) {
     const type = graph.executionType(node);
-    if (type === 'condition') return '';
+    if (type === 'condition') return {};
     const inputs = node.artifactInputs || [], declarations = node.artifactOutputs || [], outputs = node.outputs || [];
     const rawDraft = inputDrafts.get(node), rawError = validationError(node);
-    const missingSource = inputs.some(input => !input.versionId && !sources.some(source => source.nodeId === input.nodeId && source.declarationId === input.declarationId));
-    const invalidDeclaration = declarations.some(item => !['text','markdown','json'].includes(item.kind) || (item.outputId && !outputs.some(output => output.id === item.outputId)));
-    const invalidCheck = node.checkPolicy && ['decisionOutputId','feedbackOutputId'].some(key => !outputs.some(output => output.id === node.checkPolicy[key]));
+    const {invalidCheck} = summary(node,sources);
     const rows = inputs.map((input, index) => {
       const source = sources.find(source => source.nodeId === input.nodeId && source.declarationId === input.declarationId);
-      const label = input.versionId ? 'Из библиотеки · версия закреплена' : source ? `${source.nodeName} / ${source.name}` : 'Источник недоступен — проверьте связи';
-      return `<div class="input-binding"><span><strong>${esc(input.name)}</strong><small${!input.versionId && !source ? ' class="form-error"' : ''}>${esc(label)}</small></span><button type="button" class="icon-button" data-document-remove="${index}" aria-label="Удалить документ">×</button></div>`;
+      const doc = labels.get(input.versionId);
+      const missing = !input.versionId && !source;
+      const title = input.versionId ? (doc ? `${doc.name} · версия ${doc.version}` : input.name) :
+        source ? `${source.nodeName} / ${source.name}` : 'Источник недоступен — проверьте связи';
+      return `<div class="input-binding"><span><strong${input.versionId ? ` data-document-pin="${index}"` : ''}${missing ? ' class="form-error"' : ''}>${esc(title)}</strong>
+        <small>artifacts.${esc(input.name)}.content</small></span><button type="button" class="icon-button" data-document-remove="${index}" aria-label="Удалить документ">×</button></div>`;
     }).join('');
-    const bindings = type === 'text' ? '' : `<div class="field"><div class="field-label">Документы для блока</div>${rows}<div class="input-binding"><select class="select-input" id="document-source" aria-label="Документ из блока">${option('', sources.length ? 'Выберите документ из блока' : 'Нет документов в связанных блоках', true)}${sources.map((source,index) => option(index, `${source.nodeName} / ${source.name}`, false)).join('')}</select><button type="button" class="button secondary" id="add-document-input" disabled>Добавить</button></div><button type="button" class="button secondary" id="pick-artifact-input">Из библиотеки</button><details class="config-section" data-config-section="document-json"${rawError ? ' open data-config-error="true"' : ''}><summary>JSON привязок</summary><textarea class="input json-input code-input" id="node-artifact-inputs" aria-label="JSON привязок документов" spellcheck="false">${esc(rawDraft?.text ?? JSON.stringify(inputs,null,2))}</textarea><p class="form-error" id="artifact-input-error"${rawError ? '' : ' hidden'}>${esc(rawError)}</p></details></div>`;
+    const bindings = type === 'text' ? '' : `${rows}
+      <div class="document-picker">
+        ${sources.length ? `<div class="input-binding"><select class="select-input" id="document-source" aria-label="Документ из блока">${option('', 'Документ из блока…', true)}${sources.map((source,index) => option(index, `${source.nodeName} / ${source.name}`, false)).join('')}</select><button type="button" class="inline-action" id="add-document-input" disabled>Добавить</button></div>` : ''}
+      </div>`;
+    const library = type === 'text' ? '' : '<button type="button" class="inline-action" id="pick-artifact-input" title="Закрепить версию из библиотеки">+ Документ</button>';
+    const raw = type === 'text' || (!inputs.length && !rawDraft) ? '' : `<details class="config-section" data-config-section="document-json"${rawError ? ' open data-config-error="true"' : ''}>
+      <summary>Привязки документов · JSON</summary><textarea class="input json-input code-input" id="node-artifact-inputs" aria-label="JSON привязок документов" spellcheck="false">${esc(rawDraft?.text ?? JSON.stringify(inputs,null,2))}</textarea>
+      <p class="form-error" id="artifact-input-error"${rawError ? '' : ' hidden'}>${esc(rawError)}</p></details>`;
     const publications = declarations.map((item,index) => {
       const unknownKind = !['text','markdown','json'].includes(item.kind);
       const missingOutput = item.outputId && !outputs.some(output => output.id === item.outputId);
       return `<div class="artifact-declaration" data-declaration="${index}"><label class="field-label">Название документа<input class="input" data-declaration-name value="${esc(item.name)}"></label><label class="field-label">Формат<select class="select-input" data-declaration-kind${unknownKind ? ' aria-invalid="true"' : ''}>${unknownKind ? option(item.kind, `Неизвестный формат: ${item.kind || 'не задан'}`, true) : ''}${[['text','Текст'],['markdown','Markdown'],['json','JSON']].map(([value,label]) => option(value,label,item.kind===value)).join('')}</select></label><label class="field-label">Содержимое документа<select class="select-input" data-declaration-output${missingOutput ? ' aria-invalid="true"' : ''}>${outputOptions(outputs,item.outputId,'Файл из рабочего дерева')}</select></label>${item.outputId ? '' : `<label class="field-label">Путь к файлу<input class="input" data-declaration-path placeholder="docs/spec.md" value="${esc(item.path || '')}"></label>`}<button type="button" class="icon-button" data-declaration-remove aria-label="Удалить публикацию документа">×</button></div>`;
     }).join('');
-    const check = type !== 'ai' ? '' : `<details class="config-section" data-config-section="check-policy"${invalidCheck ? ' open data-config-error="true"' : ''}><summary>Проверка результата <span class="config-summary">${invalidCheck ? 'Выберите результаты' : node.checkPolicy ? 'Настроена' : 'Не задана'}</span></summary><div class="field"><label><input type="checkbox" id="check-policy-enabled" ${node.checkPolicy ? 'checked' : ''}> Использовать блок для проверки результата</label>${node.checkPolicy ? [['decision','Результат с решением'],['feedback','Результат с замечаниями']].map(([key,label]) => `<label class="field-label">${label}<select class="select-input" data-check-field="${key}OutputId"${!outputs.some(output => output.id === node.checkPolicy[key+'OutputId']) ? ' aria-invalid="true"' : ''}>${outputOptions(outputs,node.checkPolicy[key+'OutputId'],'Выберите результат')}</select></label>`).join('') : ''}</div></details>`;
-    return `<details class="config-section" data-config-section="documents"${missingSource || invalidDeclaration || rawError ? ' open data-config-error="true"' : ''}><summary>Документы <span class="config-summary">${inputs.length + declarations.length}${rawError ? ' · исправьте JSON' : missingSource ? ' · источник недоступен' : invalidDeclaration ? ' · проверьте настройки' : ''}</span></summary>${bindings}<div class="field"><div class="field-label">Создаваемые документы</div>${publications}<button type="button" class="button secondary" id="add-artifact-output">Добавить документ</button></div></details>${check}`;
+    const legacy = loop?.endNodeId === node.id && !!loop;
+    const check = type !== 'ai' || (legacy && !node.checkPolicy) ? '' : `<div data-check-settings>
+      <label class="check-toggle"><input type="checkbox" id="check-policy-enabled" ${node.checkPolicy ? 'checked' : ''}>Возвращать решение и замечания</label>
+      ${node.checkPolicy ? `<div class="field"><p class="field-help">Решение — JSON с полем result (true или false). Для ветвления подключите «Условие».</p>
+        ${[['decision','Решение'],['feedback','Замечания']].map(([key,label]) => `<label class="field-label">${label}<select class="select-input" data-check-field="${key}OutputId"${!outputs.some(output => output.id === node.checkPolicy[key+'OutputId']) ? ' aria-invalid="true"' : ''}>${outputOptions(outputs,node.checkPolicy[key+'OutputId'],'Выберите результат')}</select></label>`).join('')}
+        ${invalidCheck ? '<p class="form-error">Выберите два разных результата.</p>' : ''}</div>` : ''}
+    </div>`;
+    const publish = '<button type="button" class="inline-action" id="add-artifact-output">+ Создать документ</button>';
+    return {bindings,library,raw,publications,publish,check};
   }
 
   function bind(panel,node,{changed,render,newID,pickVersion,sources = []}) {
@@ -125,7 +154,7 @@
       field.onchange = () => { node.checkPolicy[field.dataset.checkField] = field.value; save(); };
     });
   }
-  const exported = {form,bind,parseInputs,validationError};
+  const exported = {parts,bind,summary,parseInputs,validationError};
   if (typeof module !== 'undefined') module.exports = exported;
   else root.FlowlineNodeArtifacts = exported;
 })(globalThis);

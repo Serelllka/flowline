@@ -7,7 +7,7 @@ Module: flowline, Go 1.27. Shared domain contracts: backend/internal/model. Impl
 `api/http/server.go` only wires the routes and the local-access middleware.
 Each endpoint has its own package under `api/http/handler`: `bootstrap`,
 `executor/{list,save}`, `chatgpt/{status,connect,disconnect,models}`, `repository/{add,context}`,
-`pipeline/{save,validate,renameoutput}`, `run/{start,list,get,cancel}`,
+`pipeline/{get,save,validate,renameoutput}`, `run/{start,list,get,cancel}`,
 `template/{list,save,delete}`, and `static`.
 Each package exposes `New(...) http.HandlerFunc` and receives only the dependencies
 it uses. Handlers do not import the router or each other.
@@ -80,10 +80,11 @@ HTTP JSON API:
 GET /api/bootstrap -> {repositories:[],pipelines:[],runs:[],executors:[],publication:{enabled:true,detail:"local preparation only"}}
 POST /api/repositories {path} -> Repository
 GET /api/repositories/:id/context -> {branches:[],pullRequests:[],prError:"..."} (branches can succeed even if PR access fails)
-PUT /api/pipelines/:id Pipeline -> Pipeline (draft allowed)
+GET /api/pipelines/:id -> Pipeline with ETag
+PUT /api/pipelines/:id Pipeline -> Pipeline with ETag (draft allowed)
 POST /api/pipelines/:id/validate Pipeline -> {errors:[]}
 POST /api/pipelines/:id/rename-output {pipeline,nodeId,outputId,name} -> Pipeline
-POST /api/runs {pipelineId,repositoryId,branch,prNumber?} -> Run (validates saved pipeline and actual context)
+POST /api/runs {pipelineId,repositoryId,branch,prNumber?,expectedUpdatedAt?} -> Run (validates saved pipeline and actual context)
 GET /api/runs -> []Run
 GET /api/runs/:id -> Run
 POST /api/runs/:id/cancel -> Run
@@ -91,6 +92,20 @@ Errors HTTP >=400: {error:string,details?:[]}. UI polls active run every 800ms; 
 CSRF: frontend sends X-Flowline-Request: 1 on all mutations; backend validates Origin/Host loopback same-origin.
 
 UI starts empty (templates allowed as unsaved graphs, never fake histories/repositories/results). Run snapshot shown separately with return-to-editor button; historical graph is immutable, node inputs/output/logs visible. Current editing doesn't affect Run.Snapshot.
+
+### Pipeline versions
+
+Bootstrap advertises `pipelinePreconditions: true`. The MCP client requests
+`?pipelineView=summary&runView=summary` to omit graph bodies, templates,
+executor diagnostics and full run details from the overview.
+
+The ETag is the quoted server-assigned `updatedAt`. Use `If-None-Match: *`
+to create a pipeline or `If-Match: "<updatedAt>"` to replace a known version.
+The store checks the precondition and writes the new version in one transaction.
+Omitting both headers preserves unconditional saves for existing UI clients.
+Run creation can require `expectedUpdatedAt` on the graph used for the snapshot.
+Failed preconditions return HTTP 412. A graph version does not pin the branch
+head. The run records the resolved commit in `context.sha`.
 
 ## Executor configuration
 
@@ -101,7 +116,10 @@ GET /api/executors -> {configs:[],executors:[]}; POST /api/executors {configs:[]
 The `chatgpt` profile accepts only `id`, `name` and `kind`. AI nodes and templates
 store `chatgptMode` (`model` or `agent`) and `chatgptModel` (catalog slug).
 These fields travel with the graph and its immutable snapshots. The engine shares
-one connection per data directory. Registration identifiers persist in
+one connection per data directory. When the account is connected and there is no
+explicit ChatGPT profile, the engine adds ChatGPT to the available `executors`
+and to run snapshots. This leaves the editable `configs` and settings file intact.
+Registration identifiers persist in
 `chatgpt-registration.json`. Credentials live in the macOS Keychain.
 
 | Route | Request and response |
@@ -171,7 +189,18 @@ a valid draft, and model instructions forbid inventing a task. Installation does
 not start executors. Loop configuration, feedback rendering and attempt browsing
 are separate from the saved role definitions.
 
-## Boolean condition and branch edges
+## Conditions and branch edges
+
+A string comparison uses an `inputJson` string containing
+`{"source":"{{nodeId.stdout}}","operator":"eq","value":"OK"}`.
+`eq` and `ne` compare case-sensitive strings after removing one trailing LF
+or CRLF from the resolved source. The expected value is literal. History retains
+the original source, the operator, the expected value and the boolean result.
+The boolean input forms below remain supported.
+
+AI nodes and templates may declare `format: "json"` on individual outputs.
+The executor returns a string containing a JSON object or array. Invalid output
+fails the block. The string format for downstream consumers stays unchanged.
 
 `Node.type = "condition"` has exactly two fixed output names, `yes` and `no`,
 with ordinary stable output IDs. It has no executor or comparison expression.

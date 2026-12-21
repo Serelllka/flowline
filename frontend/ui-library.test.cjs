@@ -148,10 +148,89 @@ test('manual context revision entered during loading is preserved over the late 
   });
   await fixture.controller.open(run,'ai',{});
   const loading=fixture.field('context-choice').onchange({target:{value:'current'}});
-  fixture.field('continuation-context').value='manual-revision';fixture.field('continuation-context').oninput();
+  await fixture.field('context-choice').onchange({target:{value:'manual'}});
+  fixture.field('continuation-context').value='manual-revision';
+  fixture.field('continuation-form').oninput();
   pending.resolve({id:'late-revision',revision:7});await loading;
   await fixture.field('continuation-form').onsubmit(event);
   assert.equal(calls[0].overrides.projectContextRevisionId,'manual-revision');
+});
+
+test('a rejected context change names the exact snapshot block and never promises reuse',async()=>{
+  const cmd={...run,snapshot:{nodes:[
+    {id:'sp',name:'Другой блок',type:'text'},
+    {id:'spec',name:'Описание <задачи>',type:'text'},
+    {id:'cmd',name:'Проверка',type:'cmd'}
+  ]}};
+  let created=0;
+  const {controller,field}=continuationFixture(async path=>{
+    if(path.endsWith('/project-context'))return {id:'latest',revision:6};
+    if(path.endsWith('/continue'))created++;
+    return {rerunNodeIds:['cmd'],reusedNodeIds:['spec'],errors:[
+      'Изменение общего контекста требует пересчитать блок spec',
+      'Изменение общего контекста требует пересчитать блок spec-other',
+      'Иная ошибка <server>'
+    ]};
+  });
+  await controller.open(cmd,'cmd',{});
+  await field('context-choice').onchange({target:{value:'current'}});
+  await field('continuation-form').onsubmit(event);
+  const html=field('continuation-preview').innerHTML;
+  assert.match(html,/Описание &lt;задачи&gt;/);
+  assert.match(html,/с блока «Проверка».*Сохранённая версия/);
+  assert.doesNotMatch(html,/Использовать результаты|Другой блок|блок spec<|<server>/);
+  assert.match(html,/Изменение общего контекста требует пересчитать блок spec-other/);
+  assert.match(html,/Иная ошибка &lt;server&gt;/);
+  assert.equal(field('continuation-create').disabled,true);
+  await field('continuation-create').onclick();
+  assert.equal(created,0);
+});
+
+test('CMD preview and creation use only the selected context source and preserve exact edits',async()=>{
+  const calls=[];
+  const {controller,modal,field}=continuationFixture(async(path,options)=>{
+    if(path.endsWith('/project-context'))return {id:'latest',revision:6};
+    calls.push(JSON.parse(options.body));
+    return {hash:'ok',errors:[],rerunNodeIds:['cmd'],reusedNodeIds:['before']};
+  });
+  const cmd={...run,snapshot:{nodes:[{id:'before',name:'Подготовка',type:'text'},{id:'cmd',name:'Итог',type:'cmd'}]}};
+  await controller.open(cmd,'cmd',{});
+  assert.doesNotMatch(modal.innerHTML,/Другая версия контекста/);
+  assert.match(modal.innerHTML,/value="manual"/);
+  const choice=value=>field('context-choice').onchange({target:{value}});
+  const preview=()=>field('continuation-form').onsubmit(event);
+  const manual=field('continuation-context');
+  assert.equal(manual.disabled,true);
+  assert.equal(field('manual-context').hidden,true);
+  const input='{"number":9007199254740993,"raw":1e400}';
+  field('override-input').checked=true;
+  field('continuation-input').value=input;
+  await choice('manual');
+  assert.equal(manual.disabled,false);
+  assert.equal(field('manual-context').hidden,false);
+  manual.value='   ';
+  await preview();
+  assert.equal(calls.length,0);
+  assert.match(field('continuation-error').textContent,/ID версии/);
+  manual.value=' manual-id ';
+  await preview();
+  assert.equal(calls[0].overrides.projectContextRevisionId,'manual-id');
+  await choice('current');
+  assert.equal(field('continuation-create').disabled,true);
+  assert.equal(manual.disabled,true);
+  assert.equal(field('manual-context').hidden,true);
+  manual.value='stale';
+  await preview();
+  assert.equal(calls[1].overrides.projectContextRevisionId,'latest');
+  await choice('saved');
+  manual.value='stale';
+  await field('continuation-create').onclick();
+  assert.equal(calls.length,2);
+  await preview();
+  assert.match(field('continuation-preview').innerHTML,/Итог.*Подготовка/);
+  await field('continuation-create').onclick();
+  for(const payload of calls.slice(2))assert.deepEqual(payload.overrides,{nodes:{cmd:{inputJson:input}}});
+  assert.equal(calls[3].previewHash,'ok');
 });
 
 function historyFixture(api){

@@ -19,7 +19,7 @@ func New(engine *run.Engine) http.HandlerFunc {
 
 		issues := graph.ValidateGraph(p)
 		kinds := make(map[string]string)
-		for _, profile := range engine.ExecutorConfigs() {
+		for _, profile := range engine.ExecutorInfos() {
 			kinds[profile.ID] = profile.Kind
 		}
 		for _, node := range p.Nodes {

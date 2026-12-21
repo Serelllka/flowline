@@ -80,23 +80,24 @@ func (e *Engine) Runs() ([]model.Run, error) {
 }
 
 func (e *Engine) Start(ctx context.Context, pipelineID, repositoryID, branch string, prNumber int) (model.Run, error) {
+	return e.StartVersion(ctx, pipelineID, repositoryID, branch, prNumber, nil)
+}
+
+func (e *Engine) StartVersion(ctx context.Context, pipelineID, repositoryID, branch string, prNumber int, expectedUpdatedAt *string) (model.Run, error) {
 	p, err := e.store.Pipeline(pipelineID)
 	if err != nil {
 		return model.Run{}, err
+	}
+
+	if expectedUpdatedAt != nil && p.UpdatedAt != *expectedUpdatedAt {
+		return model.Run{}, sqlite.ErrPipelinePrecondition
 	}
 
 	if issues := graph.ValidateGraph(p); len(issues) != 0 {
 		return model.Run{}, fmt.Errorf("граф не готов к запуску: %s", strings.Join(issues, "; "))
 	}
 
-	e.mu.Lock()
-	registry := make(map[string]model.Executor, len(e.executors))
-	for id, executor := range e.executors {
-		registry[id] = executor
-	}
-	configs := append([]model.ExecutorConfig{}, e.configs...)
-	e.mu.Unlock()
-
+	registry, configs := e.executorSnapshot()
 	for _, node := range p.Nodes {
 		if node.ExecutionType() != "ai" {
 			continue

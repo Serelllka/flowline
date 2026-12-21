@@ -1,0 +1,42 @@
+#inspector .panel-body { padding:14px 16px; }
+#inspector .field-heading, .linked-input, .profile-summary, .check-toggle, .result-actions {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+}
+#inspector .field-heading { justify-content:space-between; margin-bottom:6px; }
+#inspector .field-heading .field-label { margin:0; }
+#inspector .inline-action { font-size:12px; color:var(--green); padding:3px 4px; border-radius:5px; }
+#inspector .inline-action:hover { background:var(--green-soft); }
+#inspector .prompt-input { height:clamp(110px,20vh,210px); min-height:94px; resize:vertical; line-height:1.55; }
+#inspector .text-input { height:clamp(180px,36vh,340px); }
+#inspector .config-section > summary { min-height:40px; padding:9px 0; }
+#inspector .config-section > summary > small { max-width:64%; }
+#inspector .config-section .config-content { padding-bottom:10px; }
+#inspector .config-content .field { margin-bottom:10px; }
+#inspector #node-profile { border:1px solid var(--line); background:#f7faf8; border-radius:8px; padding:0 10px; margin-bottom:12px; }
+#inspector #node-profile summary { min-width:0; min-height:36px; padding:7px 0; }
+#inspector #node-profile .field { margin:4px 0 8px; }
+#inspector #node-profile .select-input { height:35px; }
+#inspector .profile-summary { flex:1; font-size:12px; }
+.profile-summary span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.profile-summary .mode-badge { margin-left:auto; flex:none; background:#e9efec; color:#52695d; padding:3px 6px; border-radius:5px; font-size:11px; }
+.profile-summary .mode-badge.agent { background:#ebe5f5; color:#6f528e; }
+.profile-summary .profile-model { color:#65756b; flex:1; }
+#inspector .linked-input { justify-content:space-between; font-size:12px; line-height:1.5; margin:4px 0; }
+.linked-input strong { font-weight:500; overflow-wrap:anywhere; }
+.linked-input small { max-width:60%; text-align:right; color:#708278; overflow-wrap:anywhere; font-size:12px; }
+#inspector .node-inputs { margin:10px 0; }
+#inspector .node-inputs .input-binding { margin-top:6px; }
+#inspector .node-inputs .select-input { flex:1; min-width:0; }
+#inspector .check-toggle { margin-block:12px; font-size:13px; }
+#inspector .check-toggle input { accent-color:var(--green); }
+#inspector .loop-check { display:grid; gap:4px; width:100%; padding:10px; text-align:left; background:#faf6ee; color:#826637; border-radius:8px; margin:8px 0; overflow-wrap:anywhere; font-size:12px; }
+#inspector .loop-check small { font-size:11px; }
+#inspector .result-actions { flex-wrap:wrap; justify-content:space-between; }
+#inspector .output-row .select-input { width:95px; font-size:12px; padding-inline:8px 18px; }
+#inspector .artifact-declaration { margin-top:10px; }
+#inspector .advanced-inputs .binding-editor { margin-top:10px; }
+#inspector .advanced-inputs .token-list { margin-top:6px; }
+#inspector .form-error { line-height:1.4; }

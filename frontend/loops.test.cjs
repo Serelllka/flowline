@@ -150,6 +150,33 @@ test('condition nodes cannot become legacy OK/REWORK endpoints', () => {
   assert.ok(loops.validate(p,p.loop).some(issue => issue.includes('AI или CMD')));
 });
 
+test('starter replaces missing profiles on copies of existing roles and leaves templates intact', async () => {
+  const ui = editor();
+  for (const role of development.templates('codex')) ui.templates.set(role.id,role);
+  ui.templates.get('flowline-developer').prompt = 'Custom instructions';
+  ui.run("executors = [{id:'chatgpt',kind:'chatgpt',name:'ChatGPT',available:true,agentAvailable:true}]; developmentModal();");
+  const executor = ui.element('#development-executor');
+  executor.value = 'chatgpt';
+  executor.onchange();
+  ui.element('#development-name').value = 'Restored roles';
+  ui.element('#development-limit').value = '3';
+  await ui.submit();
+  assert.equal(ui.stored.size,0);
+  assert.match(ui.element('#development-error').textContent,/Выберите модель ChatGPT/);
+  const model = ui.element('#development-chatgpt-model');
+  model.value = 'dev';
+  model.onchange();
+  await ui.submit();
+  const roles = [...ui.stored.values()][0].nodes.filter(node => node.type === 'ai');
+  assert.equal(roles[0].prompt,'Custom instructions');
+  for (const role of roles) {
+    assert.equal(role.executor,'chatgpt');
+    assert.equal(role.chatgptMode,'agent');
+    assert.equal(role.chatgptModel,'dev');
+  }
+  for (const template of ui.templates.values()) assert.equal(template.executor,'codex');
+});
+
 test('ChatGPT starter requires an explicit model and inserts both agent roles with the selected model', async () => {
   const ui = editor();
   ui.run("executors.push({id:'profile',kind:'chatgpt',name:'ChatGPT',available:true,agentAvailable:true}); developmentModal();");

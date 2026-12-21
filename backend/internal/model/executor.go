@@ -16,6 +16,7 @@ type CheckExecutor interface {
 }
 
 type ExecutorInfo struct {
+	Model          string `json:"model,omitempty"`
 	Kind           string `json:"kind,omitempty"`
 	AgentAvailable bool   `json:"agentAvailable"`
 	ID             string `json:"id"`

@@ -15,6 +15,7 @@ import (
 	chatgptstatus "flowline/internal/api/http/handler/chatgpt/status"
 	executorlist "flowline/internal/api/http/handler/executor/list"
 	executorsave "flowline/internal/api/http/handler/executor/save"
+	pipelineget "flowline/internal/api/http/handler/pipeline/get"
 	pipelinepreviewcontext "flowline/internal/api/http/handler/pipeline/previewcontext"
 	pipelinerenameoutput "flowline/internal/api/http/handler/pipeline/renameoutput"
 	pipelinesave "flowline/internal/api/http/handler/pipeline/save"
@@ -62,6 +63,7 @@ func NewServer(store *sqlite.Store, engine *run.Engine, provider model.PRProvide
 	mux.Handle("GET /api/artifacts/{id}/versions", artifactversions.New(store))
 	mux.Handle("POST /api/artifacts/{id}/versions", artifactcreateversion.New(store))
 	mux.Handle("GET /api/artifacts/{id}/versions/{versionId}", artifactgetversion.New(store))
+	mux.Handle("GET /api/pipelines/{id}", pipelineget.New(store))
 	mux.Handle("PUT /api/pipelines/{id}", pipelinesave.New(store))
 	mux.Handle("POST /api/pipelines/{id}/validate", pipelinevalidate.New(engine))
 	mux.Handle("POST /api/pipelines/{id}/preview-context", pipelinepreviewcontext.New(store))
